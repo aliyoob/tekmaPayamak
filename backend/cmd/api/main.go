@@ -6,6 +6,12 @@
 //	api migrate    apply database migrations (goose + River)
 //	api migrate-status
 //	api genkey     print a new random secretbox key
+//	api create-admin -email E -name N [-mobile M] [-roles super_admin,…]
+//	               create an admin with a temporary password (printed once);
+//	               the bootstrap for the first super admin and the dev seed
+//	api reset-admin-password -email E [-reset-totp]
+//	               break-glass: new temporary password (printed once),
+//	               unlocks the account and revokes its sessions
 package main
 
 import (
@@ -88,6 +94,8 @@ func run(ctx context.Context, cmd string, cfg config.Config, log *slog.Logger) e
 		return err
 	case "serve":
 		return serveAPIs(ctx, cfg, log)
+	case "create-admin", "reset-admin-password":
+		return adminCommand(ctx, cmd, os.Args[2:], cfg, log)
 	default:
 		return fmt.Errorf("unknown command %q", cmd)
 	}

@@ -1,0 +1,16 @@
+package: coreapi
+output: core.gen.go
+generate:
+  models: true
+  chi-server: true
+  strict-server: true
+  # GetSwagger(): the parsed spec, used by adminapi for request validation
+  # and by the x-permission consistency test.
+  embedded-spec: true
+output-options:
+  # Three-state PATCH fields: nullable.Nullable[T] distinguishes absent / null / value.
+  nullable-type: true
+compatibility:
+  # Enum constants are always <Type><Value> (PermissionTenantsRead, RoleNameFinance, …),
+  # so adding an enum later never renames existing constants.
+  always-prefix-enum-values: true
