@@ -7,6 +7,7 @@ import (
 	"github.com/oapi-codegen/nullable"
 
 	"tekmapayamak/internal/app"
+	"tekmapayamak/internal/billing"
 	"tekmapayamak/internal/lines"
 	"tekmapayamak/internal/platform/clock"
 	"tekmapayamak/internal/platform/config"
@@ -28,6 +29,9 @@ type coreServices struct {
 	lines     *lines.Service
 	accounts  *provideraccounts.Service
 	testSends *rateLimiter
+	ledger    *billing.PGLedger
+	wallet    *billing.Wallet
+	pricing   *billing.Pricing
 
 	// priceListExists checks TenantCreate/TenantUpdate.priceListId.
 	priceListExists func(ctx context.Context, q db.Querier, id string) (bool, error)
@@ -45,7 +49,10 @@ func newCoreServices(a *app.App, clk clock.Clock) *coreServices {
 		accounts:  provideraccounts.NewService(a.DB, a.Box, clk, a.Providers.CheckConfig, a.Cfg.ProviderBaseURLAllowed),
 		testSends: newRateLimiter(5, 60, clk),
 	}
-	c.priceListExists = func(context.Context, db.Querier, string) (bool, error) { return true, nil }
+	c.ledger = billing.NewLedger(clk)
+	c.wallet = billing.NewWallet(a.DB, clk, c.ledger)
+	c.pricing = billing.NewPricing(a.DB, clk, c.tenants)
+	c.priceListExists = c.pricing.PriceListExists
 	return c
 }
 
