@@ -1,0 +1,3360 @@
+openapi: 3.0.3
+info:
+  title: tekmaPayamak Admin API — core
+  version: 0.3.0
+  description: |
+    Internal API for the admin panel (Next.js). Served by cmd/api on ADMIN_ADDR
+    under /admin/v1. Owner: core session. The admin session generates its client
+    and MSW mocks from this file (orval); core generates its server with
+    oapi-codegen (strict server, `nullable-type: true`, see README.md next to
+    this file). Messaging adds its own file (messaging.yaml), self-contained for
+    code generation: same Problem shape, same conventions, and `x-permission`
+    values taken only from the Permission enum below.
+
+    Conventions
+    - Auth: HttpOnly session cookie `tekma_admin_session` (SameSite=Strict) after
+      password + TOTP. Every non-GET request made with a session must send the
+      header `X-CSRF-Token` equal to `csrfToken` from /auth/me or
+      /auth/totp/verify. The pre-session endpoints (login, TOTP enroll/verify)
+      are exempt.
+    - Temporary passwords: an admin created by another admin, or whose password
+      was reset by another admin, logs in with a temporary password and gets a
+      session with `mustChangePassword = true`. Until /auth/password succeeds,
+      every operation outside /auth/* answers 403 with code
+      `password_change_required`.
+    - Authorization: every operation outside /auth/* carries `x-permission`, the
+      single Permission the caller must hold (enforced with
+      iam.RequirePermission). Missing it → 403 `forbidden` (detail names the
+      permission). Operations without `x-permission` need only a session (or
+      nothing when `security: []`).
+    - Errors: `application/problem+json` (Problem schema) with a stable `code`.
+      Every operation declares `default` plus its expected 4xx codes. 400
+      `invalid_json` = a body that is not exactly one JSON object of the
+      schema (`errors[].code`: empty_body, malformed_json, not_single,
+      null_body, invalid_type, unknown_field, invalid_value); 400
+      `invalid_request` = a bad path/query/header parameter; 413
+      `payload_too_large`; 422
+      `validation_failed` (with `errors[]` per field) or a documented domain
+      code = well-formed but unacceptable input; 409 = conflicts with the
+      current state of the resource.
+    - PATCH bodies have three states per field: absent = leave unchanged,
+      `null` = clear (reset to the system default where one exists), value =
+      set. Only fields marked `nullable` accept `null`. Clients send only the
+      fields the user changed.
+    - Money: integer **rial** (`format: int64`). The UI renders toman.
+    - Time: RFC 3339 UTC strings. The UI renders Jalali (Asia/Tehran).
+    - IDs: UUID strings. Phone numbers in responses are canonical
+      `989XXXXXXXXX`; inputs accept the usual Iranian forms (09…, +989…) and are
+      normalized by the server.
+    - Lists: every list response is `{items, nextCursor}`. Paginated lists take
+      `?limit=&cursor=`; `nextCursor` is null on the last page and always null
+      for bounded lists that take no cursor.
+    - Idempotency: operations that create money movements (createTopup,
+      createAdjustment) require the `Idempotency-Key` header. A repeated key
+      from the same admin for the same operation within 24h returns the
+      original response; the same key with a different body → 422
+      `idempotency_key_reused`.
+    - Four-eyes: top-ups and manual adjustments are created by one admin and
+      approved by a different, independent admin. 409 `four_eyes_violation`
+      when the approver is the requester, or when the approver's account was
+      created by the requester or had its password reset by the requester
+      (the requester may have held its temporary password).
+    - Sandbox: API keys with `live: false` (sk_test_) never reach a real
+      provider in any environment; see ApiKey.live.
+    - Audit: every mutating operation writes an audit log entry (before/after,
+      secrets redacted).
+servers:
+  - url: /admin/v1
+security:
+  - session: []
+tags:
+  - name: auth
+    description: Login (password + TOTP), session and own password.
+  - name: admins
+    description: Admin users and roles (RBAC).
+  - name: tenants
+    description: Customer organizations, status and limits.
+  - name: kyc
+    description: Tenant KYC documents and review.
+  - name: apiKeys
+    description: Public API keys of tenants (secrets are shown once).
+  - name: lines
+    description: Sender-number inventory and assignment.
+  - name: providerAccounts
+    description: Upstream accounts (PishgamRayan, SMPP, fake), checks and test sends.
+  - name: wallet
+    description: Wallets, ledger, holds, top-ups and manual adjustments.
+  - name: priceLists
+    description: Customer price lists, statutory tax rates and provider costs.
+  - name: templates
+    description: Message templates, review and provider template ids.
+  - name: audit
+    description: Immutable audit log.
+  - name: settings
+    description: System-wide settings.
+
+paths:
+  # ------------------------------------------------------------------ auth
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      security: []
+      summary: Step 1 — verify the password and open a login challenge
+      description: |
+        Always followed by TOTP (enroll on first login or after a reset,
+        otherwise verify). Failed attempts are counted per account and per IP;
+        after too many the account is temporarily locked (429
+        `too_many_attempts` with Retry-After). 401 `invalid_credentials` does
+        not reveal whether the account exists or is disabled. A temporary
+        password that has expired → 401 `temporary_password_expired`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Password accepted; a second factor is required.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginChallenge' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/totp/verify:
+    post:
+      tags: [auth]
+      operationId: verifyTotp
+      security: []
+      summary: Step 2 — verify the TOTP code and start the session
+      description: |
+        Sets the session cookie. Works for both challenge kinds: after
+        /auth/totp/enroll the first valid code completes enrollment. Wrong
+        code → 401 `invalid_code`; expired or unknown challenge → 401
+        `challenge_expired`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TotpVerifyRequest' }
+      responses:
+        '200':
+          description: Logged in. Check `mustChangePassword` before showing the app.
+          headers:
+            Set-Cookie:
+              description: The `tekma_admin_session` cookie.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/totp/enroll:
+    post:
+      tags: [auth]
+      operationId: enrollTotp
+      security: []
+      summary: Get a new TOTP secret for a challenge that requires enrollment
+      description: |
+        Only for challenges with `next = totp_enroll` (409
+        `enrollment_not_required` otherwise). Scan `otpauthUrl`, then call
+        /auth/totp/verify with the first code.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TotpEnrollRequest' }
+      responses:
+        '200':
+          description: Secret to scan; enrollment completes on the first verify.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TotpEnrollment' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: End the current session
+      responses:
+        '204': { description: Logged out; the cookie is cleared. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/me:
+    get:
+      tags: [auth]
+      operationId: getMe
+      summary: Current admin, effective permissions and CSRF token
+      responses:
+        '200':
+          description: Current admin.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/password:
+    post:
+      tags: [auth]
+      operationId: changePassword
+      summary: Change own password (also completes a forced change)
+      description: |
+        Clears `mustChangePassword` and revokes all other sessions of this
+        admin (the current one stays). Wrong current password → 422
+        `invalid_current_password` (not 401, so the UI does not treat it as an
+        expired session); weak or reused password → 422 `weak_password` /
+        `password_reused`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordChangeRequest' }
+      responses:
+        '204': { description: Changed. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ---------------------------------------------------------------- admins
+  /admins:
+    get:
+      tags: [admins]
+      operationId: listAdmins
+      summary: List admin users
+      x-permission: admins.read
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - { name: q, in: query, description: 'Name or email substring.', schema: { type: string } }
+      responses:
+        '200':
+          description: Admin users.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [admins]
+      operationId: createAdmin
+      summary: Create an admin with a temporary password
+      description: |
+        The temporary password is returned once and expires at
+        `temporaryPasswordExpiresAt`. The new admin must enroll TOTP and change
+        the password at first login (`mustChangePassword`). Duplicate email or
+        mobile → 409 `admin_exists`. The creator is recorded: the new admin can
+        never approve a top-up or adjustment the creator requested (409
+        `four_eyes_violation`, see decideTopup).
+
+        Planned (not in this version): deliver the temporary password out of
+        band (notify, to the new admin's mobile or email) instead of returning
+        it, so the creator never holds a working credential.
+      x-permission: admins.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminCreate' }
+      responses:
+        '201':
+          description: Created. The temporary password is shown once.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminCreated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /admins/{adminId}:
+    parameters: [{ $ref: '#/components/parameters/AdminId' }]
+    get:
+      tags: [admins]
+      operationId: getAdmin
+      summary: Get one admin
+      x-permission: admins.read
+      responses:
+        '200':
+          description: Admin.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Admin' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [admins]
+      operationId: updateAdmin
+      summary: Update an admin's profile, roles or status
+      description: |
+        PATCH semantics (see Conventions). An admin cannot change their own
+        roles or disable themselves (409 `self_change_forbidden`). Setting
+        `status: active` on a `locked` admin unlocks it. Disabling an admin or
+        changing roles revokes the target's sessions.
+      x-permission: admins.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminUpdate' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Admin' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /admins/{adminId}/reset-totp:
+    parameters: [{ $ref: '#/components/parameters/AdminId' }]
+    post:
+      tags: [admins]
+      operationId: resetAdminTotp
+      summary: Clear an admin's TOTP so they enroll again at next login
+      description: |
+        Revokes all of the target's sessions. Not allowed on oneself (409
+        `self_change_forbidden`).
+      x-permission: admins.manage
+      responses:
+        '204': { description: TOTP cleared; the admin must enroll at next login. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /admins/{adminId}/reset-password:
+    parameters: [{ $ref: '#/components/parameters/AdminId' }]
+    post:
+      tags: [admins]
+      operationId: resetAdminPassword
+      summary: Issue a new temporary password for another admin (recovery)
+      description: |
+        The recovery path for an admin who forgot their password. Returns a
+        temporary password shown once; the target's old password stops working,
+        all of the target's sessions are revoked and `mustChangePassword` is
+        set. TOTP is kept (reset it separately if the device is lost). Not
+        allowed on oneself (409 `self_change_forbidden`; use /auth/password).
+        The resetting admin is recorded: the target can never approve a top-up
+        or adjustment that admin requested (409 `four_eyes_violation`, see
+        decideTopup).
+
+        Planned (not in this version): deliver the temporary password out of
+        band (notify, to the target's mobile or email) instead of returning
+        it.
+      x-permission: admins.manage
+      responses:
+        '200':
+          description: New temporary password, shown once.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TemporaryPassword' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /roles:
+    get:
+      tags: [admins]
+      operationId: listRoles
+      summary: List roles and their permissions (fixed set)
+      x-permission: admins.read
+      responses:
+        '200':
+          description: Every role with its permissions (iam.RolePermissions).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoleList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # --------------------------------------------------------------- tenants
+  /tenants:
+    get:
+      tags: [tenants]
+      operationId: listTenants
+      summary: List and search tenants
+      x-permission: tenants.read
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - { name: q, in: query, description: 'Name, national id or contact mobile.', schema: { type: string } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/TenantStatus' } }
+        - { name: kycStatus, in: query, description: 'e.g. `pending` for the KYC review queue.', schema: { $ref: '#/components/schemas/KycStatus' } }
+      responses:
+        '200':
+          description: Tenants, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [tenants]
+      operationId: createTenant
+      summary: Create a tenant (starts pending_kyc / not_submitted)
+      description: Duplicate national id → 409 `tenant_exists`.
+      x-permission: tenants.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TenantCreate' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tenant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /tenants/{tenantId}:
+    parameters: [{ $ref: '#/components/parameters/TenantId' }]
+    get:
+      tags: [tenants]
+      operationId: getTenant
+      summary: Get one tenant
+      x-permission: tenants.read
+      responses:
+        '200':
+          description: Tenant.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tenant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [tenants]
+      operationId: updateTenant
+      summary: Update a tenant's profile, limits, price list or refund policy
+      description: |
+        PATCH semantics (see Conventions): `priceListId: null` moves the tenant
+        back to the default price list; `dailyMessageLimit: null` /
+        `maxTps: null` fall back to the system defaults in /settings. Status
+        and KYC are changed only through their own operations.
+      x-permission: tenants.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TenantUpdate' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tenant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /tenants/{tenantId}/status:
+    parameters: [{ $ref: '#/components/parameters/TenantId' }]
+    post:
+      tags: [tenants]
+      operationId: setTenantStatus
+      summary: Activate, suspend or close a tenant
+      description: |
+        `active` requires `kycStatus = verified`, otherwise 409 `kyc_required`
+        (invariant: a tenant is active only while KYC is verified, see
+        tenant.CheckStatusChange). Suspending or closing takes effect for new
+        requests immediately.
+      x-permission: tenants.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TenantStatusRequest' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tenant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ------------------------------------------------------------------- kyc
+  /tenants/{tenantId}/kyc/documents:
+    parameters: [{ $ref: '#/components/parameters/TenantId' }]
+    get:
+      tags: [kyc]
+      operationId: listKycDocuments
+      summary: List a tenant's KYC documents (metadata only)
+      x-permission: tenants.read
+      responses:
+        '200':
+          description: Documents, newest first (bounded list, nextCursor is null).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycDocumentList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [kyc]
+      operationId: uploadKycDocument
+      summary: Upload a KYC document (submits KYC for review)
+      description: |
+        Accepts JPEG, PNG or PDF up to 10 MiB (413 `file_too_large`, 422
+        `unsupported_file_type`). Uploading moves `kycStatus` from
+        `not_submitted` or `rejected` to `pending`. Not allowed when KYC is
+        already `verified` (409 `kyc_already_verified`).
+      x-permission: tenants.write
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/KycDocumentUpload' }
+            encoding:
+              file: { contentType: 'image/jpeg, image/png, application/pdf' }
+      responses:
+        '201':
+          description: Stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycDocument' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /tenants/{tenantId}/kyc/documents/{documentId}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/DocumentId'
+    get:
+      tags: [kyc]
+      operationId: downloadKycDocument
+      summary: Download a KYC document (audited)
+      description: The response Content-Type is the stored file's type.
+      x-permission: tenants.kyc
+      responses:
+        '200':
+          description: File content.
+          headers:
+            Content-Disposition:
+              description: '`attachment; filename="…"`'
+              schema: { type: string }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+            image/jpeg:
+              schema: { type: string, format: binary }
+            image/png:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [kyc]
+      operationId: deleteKycDocument
+      summary: Delete a mis-uploaded KYC document
+      description: |
+        Not allowed once KYC is `verified` (409 `kyc_already_verified`). If the
+        last document of a `pending` tenant is removed, `kycStatus` returns to
+        `not_submitted`.
+      x-permission: tenants.write
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /tenants/{tenantId}/kyc/decision:
+    parameters: [{ $ref: '#/components/parameters/TenantId' }]
+    post:
+      tags: [kyc]
+      operationId: reviewTenantKyc
+      summary: Approve or reject a tenant's KYC
+      description: |
+        Records the reviewer and time on the tenant.
+        - `approve` (only from `pending`): `kycStatus` → `verified`; a tenant
+          in `pending_kyc` becomes `active` in the same transaction.
+        - `reject` from `pending`: `kycStatus` → `rejected`; status unchanged.
+        - `reject` from `verified` (revocation): `kycStatus` → `rejected`; an
+          `active` tenant becomes `suspended` in the same transaction.
+        `note` is required for reject (422 `note_required`). Other transitions
+        → 409 `invalid_kyc_transition`; approving with no documents → 409
+        `kyc_documents_missing`.
+      x-permission: tenants.kyc
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecisionRequest' }
+      responses:
+        '200':
+          description: Reviewed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tenant' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # -------------------------------------------------------------- api keys
+  /tenants/{tenantId}/api-keys:
+    parameters: [{ $ref: '#/components/parameters/TenantId' }]
+    get:
+      tags: [apiKeys]
+      operationId: listApiKeys
+      summary: List a tenant's API keys (secrets are never returned)
+      x-permission: tenants.read
+      responses:
+        '200':
+          description: Keys, newest first (bounded list, nextCursor is null).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiKeyList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [apiKeys]
+      operationId: createApiKey
+      summary: Issue an API key (the secret is shown exactly once)
+      x-permission: apikeys.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApiKeyCreate' }
+      responses:
+        '201':
+          description: Created. `secret` is shown exactly once.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiKeyCreated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api-keys/{apiKeyId}:
+    parameters: [{ $ref: '#/components/parameters/ApiKeyId' }]
+    patch:
+      tags: [apiKeys]
+      operationId: updateApiKey
+      summary: Edit an API key's name, scopes, IP allowlist or expiry
+      description: |
+        PATCH semantics (see Conventions); `expiresAt: null` removes the
+        expiry. The secret never changes and is never returned. A revoked key
+        cannot be edited (409 `api_key_revoked`). Changes apply to the next
+        request authenticated with the key.
+      x-permission: apikeys.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApiKeyUpdate' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiKey' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [apiKeys]
+      operationId: revokeApiKey
+      summary: Revoke an API key (idempotent)
+      x-permission: apikeys.manage
+      responses:
+        '204': { description: Revoked (or already revoked). }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ----------------------------------------------------------------- lines
+  /lines:
+    get:
+      tags: [lines]
+      operationId: listLines
+      summary: List and search sender lines
+      x-permission: lines.read
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - { name: q, in: query, description: 'Number substring.', schema: { type: string } }
+        - { name: tenantId, in: query, schema: { type: string, format: uuid } }
+        - { name: providerAccountId, in: query, schema: { type: string, format: uuid } }
+        - { name: class, in: query, schema: { $ref: '#/components/schemas/LineClass' } }
+        - { name: type, in: query, schema: { $ref: '#/components/schemas/LineType' } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/LineStatus' } }
+      responses:
+        '200':
+          description: Lines.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LinePage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [lines]
+      operationId: createLine
+      summary: Add a line to the inventory manually
+      description: |
+        Duplicate number → 409 `line_exists`. `inbound` omitted → `true` for
+        an `sms` line, `false` for a `voice` line (see Line.inbound).
+      x-permission: lines.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LineCreate' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Line' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /lines/{lineId}:
+    parameters: [{ $ref: '#/components/parameters/LineId' }]
+    get:
+      tags: [lines]
+      operationId: getLine
+      summary: Get one line
+      x-permission: lines.read
+      responses:
+        '200':
+          description: Line.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Line' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [lines]
+      operationId: updateLine
+      summary: Update a line's class, status, inbound flag, provider accounts, expiry or note
+      description: PATCH semantics (see Conventions).
+      x-permission: lines.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LineUpdate' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Line' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /lines/{lineId}/assignment:
+    parameters: [{ $ref: '#/components/parameters/LineId' }]
+    put:
+      tags: [lines]
+      operationId: assignLine
+      summary: Replace a line's assignment (dedicated, shared pool or unassigned)
+      description: |
+        Full replacement (PUT). `{tenantId: <id>, shared: false}` dedicates the
+        line to one tenant; `{tenantId: null, shared: true}` puts it in the
+        shared pool; `{tenantId: null, shared: false}` unassigns it. A tenant
+        id together with `shared: true` → 422 `invalid_assignment`.
+      x-permission: lines.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LineAssignment' }
+      responses:
+        '200':
+          description: Assigned.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Line' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /provider-accounts/{providerAccountId}/sync-lines:
+    parameters: [{ $ref: '#/components/parameters/ProviderAccountId' }]
+    post:
+      tags: [lines]
+      operationId: syncProviderLines
+      summary: Import the account's lines from the provider into the inventory
+      description: |
+        Reads the provider's line list (providers.AccountInspector.Lines) with
+        the stored config and secret, then:
+        - numbers not in the inventory are created `inactive` with class
+          `defaultClass`, linked to this account, with `inbound` `true` for
+          `sms` lines and `false` for `voice` lines (the createLine default;
+          reported in `created`);
+        - inventory lines not yet linked to this account get it appended to
+          `providerAccountIds` (`linked`);
+        - lines linked to this account but no longer listed upstream are
+          reported in `missing` and left unchanged.
+        With `dryRun: true` nothing is written. Adapters without a line list →
+        422 `not_supported`; kinds built only in the smpp-gateway process → 409
+        `gateway_only`; upstream failure → 502 `provider_error`.
+      x-permission: lines.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LineSyncRequest' }
+      responses:
+        '200':
+          description: Sync result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LineSyncResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '502': { $ref: '#/components/responses/BadGateway' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ----------------------------------------------------- provider accounts
+  /provider-accounts:
+    get:
+      tags: [providerAccounts]
+      operationId: listProviderAccounts
+      summary: List upstream accounts (secrets are never returned)
+      x-permission: providers.read
+      parameters:
+        - { name: kind, in: query, schema: { $ref: '#/components/schemas/ProviderKind' } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/ProviderAccountStatus' } }
+      responses:
+        '200':
+          description: Accounts (bounded list, nextCursor is null).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderAccountList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [providerAccounts]
+      operationId: createProviderAccount
+      summary: Create an upstream account
+      description: |
+        The account kind is `config.kind`. `config` is checked against this
+        schema and then by the adapter's own config rules without building
+        an adapter (providers.Registry.CheckConfig, so gateway kinds such as
+        SMPP are validated in cmd/api too) → 422 `invalid_config` with field
+        errors; `config.baseUrl` must be on the server allowlist (422
+        `base_url_not_allowed`); a kind not registered in this build → 422
+        `unknown_kind`. Duplicate name → 409 `provider_account_exists`.
+      x-permission: providers.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProviderAccountCreate' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderAccount' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /provider-accounts/kinds:
+    get:
+      tags: [providerAccounts]
+      operationId: listProviderKinds
+      summary: List adapter kinds registered in this build
+      x-permission: providers.read
+      responses:
+        '200':
+          description: Kinds with their process placement (bounded list, nextCursor is null).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderKindList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /provider-accounts/{providerAccountId}:
+    parameters: [{ $ref: '#/components/parameters/ProviderAccountId' }]
+    get:
+      tags: [providerAccounts]
+      operationId: getProviderAccount
+      summary: Get one upstream account
+      x-permission: providers.read
+      responses:
+        '200':
+          description: Account.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderAccount' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [providerAccounts]
+      operationId: updateProviderAccount
+      summary: Update an account's name, status, config or caps
+      description: |
+        PATCH semantics (see Conventions). `config`, when present, replaces the
+        stored config as a whole, must keep the account's kind (422
+        `kind_mismatch`) and is validated like in createProviderAccount (422
+        `invalid_config`, `base_url_not_allowed`).
+
+        Security: changing an endpoint-identifying field (`baseUrl` for
+        PishgamRayan kinds; `host`, `port` or `systemId` for SMPP) requires
+        `secret` in the same request, otherwise 422
+        `secret_required_on_endpoint_change`. Effective values are compared
+        (an omitted `baseUrl` means the official endpoint). This keeps a stored
+        secret from ever being sent to an endpoint other than the one it was
+        entered for.
+        Config changes are audited (before/after, secret redacted). A change
+        to `config`, `secret` or `status` advances `configUpdatedAt`
+        (providers.Account.Version), so running adapters are rebuilt on the
+        next use (providers.Manager compares Account.Version); `name`,
+        `maxQps` and `maxConcurrency` change only `updatedAt`.
+      x-permission: providers.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProviderAccountUpdate' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderAccount' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /provider-accounts/{providerAccountId}/secret:
+    parameters: [{ $ref: '#/components/parameters/ProviderAccountId' }]
+    put:
+      tags: [providerAccounts]
+      operationId: setProviderAccountSecret
+      summary: Set or rotate the account secret (write-only)
+      description: |
+        Token (PishgamRayan) or bind password (SMPP). Stored encrypted
+        (platform/secretbox); never readable again. Used with the stored
+        config only. Audited without the value.
+      x-permission: providers.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProviderSecret' }
+      responses:
+        '204': { description: Stored. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /provider-accounts/{providerAccountId}/check:
+    parameters: [{ $ref: '#/components/parameters/ProviderAccountId' }]
+    post:
+      tags: [providerAccounts]
+      operationId: checkProviderAccount
+      summary: Live health check (auth, egress IP, balance, lines)
+      description: |
+        Uses the stored config and secret only (no request body). Upstream
+        failures are reported in the body (`ok: false`, `errorCode`), not as
+        HTTP errors. Kinds built only in the smpp-gateway process → 409
+        `gateway_only`; no secret stored for a kind that needs one → 409
+        `secret_missing`.
+      x-permission: providers.manage
+      responses:
+        '200':
+          description: Result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderCheck' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /provider-accounts/{providerAccountId}/test-send:
+    parameters: [{ $ref: '#/components/parameters/ProviderAccountId' }]
+    post:
+      tags: [providerAccounts]
+      operationId: testSendProviderAccount
+      summary: Send one test SMS through this account to a team number
+      description: |
+        Diagnostic send (ارسال آزمایشی): one recipient, submitted directly
+        through this account's adapter (bypasses routing, tenant wallets and
+        message tracking; not billed to any tenant; works on disabled
+        accounts). The recipient must be one of /settings `alertMobiles` (team
+        numbers), otherwise 422 `recipient_not_allowed`. Delivery is confirmed
+        on the handset. Adapter outcomes, including provider errors, are
+        returned in the body; kinds built only in the smpp-gateway process →
+        409 `gateway_only`; no secret stored for a kind that needs one → 409
+        `secret_missing`; rate limited to a few sends per minute per admin
+        (429).
+      x-permission: providers.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProviderTestSendRequest' }
+      responses:
+        '200':
+          description: Submit outcome.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderTestSendResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /provider-accounts/{providerAccountId}/balance-snapshots:
+    parameters: [{ $ref: '#/components/parameters/ProviderAccountId' }]
+    get:
+      tags: [providerAccounts]
+      operationId: listProviderBalanceSnapshots
+      summary: Balance history of an account (for the balance chart)
+      x-permission: providers.read
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Snapshots, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderBalanceSnapshotPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /provider-accounts/{providerAccountId}/cost-versions:
+    parameters: [{ $ref: '#/components/parameters/ProviderAccountId' }]
+    get:
+      tags: [priceLists]
+      operationId: listProviderCostVersions
+      summary: Purchase-cost versions of an account (provider_costs)
+      x-permission: pricelists.read
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Versions, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderCostVersionPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [priceLists]
+      operationId: createProviderCostVersion
+      summary: Schedule a new purchase-cost version for an account
+      description: |
+        Our purchase cost per unit from this account (feeds billing.Quote.Cost
+        and margin reports). Same effective-dating rules as price-list
+        versions.
+      x-permission: pricelists.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProviderCostVersionCreate' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderCostVersion' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ---------------------------------------------------------------- wallet
+  /tenants/{tenantId}/wallet:
+    parameters: [{ $ref: '#/components/parameters/TenantId' }]
+    get:
+      tags: [wallet]
+      operationId: getWallet
+      summary: Wallet balance (available and held)
+      x-permission: wallet.read
+      responses:
+        '200':
+          description: Wallet balance.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Wallet' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /tenants/{tenantId}/ledger-entries:
+    parameters: [{ $ref: '#/components/parameters/TenantId' }]
+    get:
+      tags: [wallet]
+      operationId: listLedgerEntries
+      summary: Ledger entries on the tenant's wallet accounts
+      x-permission: wallet.read
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Entries, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LedgerEntryPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /tenants/{tenantId}/holds:
+    parameters: [{ $ref: '#/components/parameters/TenantId' }]
+    get:
+      tags: [wallet]
+      operationId: listHolds
+      summary: Holds (reservations) on the tenant's wallet
+      x-permission: wallet.read
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/HoldStatus' } }
+      responses:
+        '200':
+          description: Holds, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HoldPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /topups:
+    get:
+      tags: [wallet]
+      operationId: listTopups
+      summary: List top-ups (e.g. the pending approval queue)
+      x-permission: wallet.read
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - { name: tenantId, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/ApprovalStatus' } }
+      responses:
+        '200':
+          description: Top-ups, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TopupPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [wallet]
+      operationId: createTopup
+      summary: Register a manual top-up (step 1 of 2; another admin approves)
+      description: |
+        Creates a `pending` top-up; nothing is credited until a different admin
+        approves it (decideTopup). `reference` (bank tracking number) is
+        required for `bank_transfer` and `pos` (422 `reference_required`) and
+        is unique per method among pending and approved top-ups (409
+        `duplicate_reference`). `receiptFileId` comes from uploadTopupReceipt.
+      x-permission: wallet.topup.create
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TopupCreate' }
+      responses:
+        '201':
+          description: Pending approval.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Topup' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /topup-receipts:
+    post:
+      tags: [wallet]
+      operationId: uploadTopupReceipt
+      summary: Upload a top-up receipt image or PDF
+      description: |
+        Returns a file id to put in TopupCreate.receiptFileId. JPEG, PNG or PDF
+        up to 10 MiB (413 `file_too_large`, 422 `unsupported_file_type`).
+        Receipts not attached to a top-up within 24h are deleted.
+      x-permission: wallet.topup.create
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/FileUpload' }
+            encoding:
+              file: { contentType: 'image/jpeg, image/png, application/pdf' }
+      responses:
+        '201':
+          description: Stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StoredFile' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /topups/{topupId}:
+    parameters: [{ $ref: '#/components/parameters/TopupId' }]
+    get:
+      tags: [wallet]
+      operationId: getTopup
+      summary: Get one top-up
+      x-permission: wallet.read
+      responses:
+        '200':
+          description: Top-up.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Topup' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /topups/{topupId}/receipt:
+    parameters: [{ $ref: '#/components/parameters/TopupId' }]
+    get:
+      tags: [wallet]
+      operationId: downloadTopupReceipt
+      summary: Download the top-up's receipt
+      description: 404 when the top-up has no receipt. The response Content-Type is the stored file's type.
+      x-permission: wallet.read
+      responses:
+        '200':
+          description: File content.
+          headers:
+            Content-Disposition:
+              description: '`inline; filename="…"`'
+              schema: { type: string }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+            image/jpeg:
+              schema: { type: string, format: binary }
+            image/png:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /topups/{topupId}/decision:
+    parameters: [{ $ref: '#/components/parameters/TopupId' }]
+    post:
+      tags: [wallet]
+      operationId: decideTopup
+      summary: Approve or reject a pending top-up (step 2 of 2)
+      description: |
+        Four-eyes (409 `four_eyes_violation`): the deciding admin must not be
+        the creator, nor an admin whose account the creator created
+        (createAdmin) or whose password the creator reset
+        (resetAdminPassword), since the creator may have held that account's
+        temporary password. Applies to approve and reject alike. Only
+        `pending` top-ups can be decided (409 `already_decided`). Approval
+        credits the wallet in the same transaction (ledger ref `topup:<id>`).
+        `note` is required for reject (422 `note_required`).
+      x-permission: wallet.topup.approve
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecisionRequest' }
+      responses:
+        '200':
+          description: Decided.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Topup' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /adjustments:
+    get:
+      tags: [wallet]
+      operationId: listAdjustments
+      summary: List manual adjustment requests (e.g. the pending queue)
+      x-permission: wallet.read
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - { name: tenantId, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/ApprovalStatus' } }
+      responses:
+        '200':
+          description: Adjustments, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdjustmentPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [wallet]
+      operationId: createAdjustment
+      summary: Request a manual credit/debit (step 1 of 2; another admin approves)
+      description: |
+        Creates a `pending` request; the wallet changes only when a different
+        admin approves it (decideAdjustment). `amount` must not be 0 (422
+        `invalid_amount`).
+      x-permission: wallet.adjust.create
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdjustmentCreate' }
+      responses:
+        '201':
+          description: Pending approval.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Adjustment' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /adjustments/{adjustmentId}:
+    parameters: [{ $ref: '#/components/parameters/AdjustmentId' }]
+    get:
+      tags: [wallet]
+      operationId: getAdjustment
+      summary: Get one adjustment request
+      x-permission: wallet.read
+      responses:
+        '200':
+          description: Adjustment.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Adjustment' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /adjustments/{adjustmentId}/decision:
+    parameters: [{ $ref: '#/components/parameters/AdjustmentId' }]
+    post:
+      tags: [wallet]
+      operationId: decideAdjustment
+      summary: Approve or reject a pending adjustment (step 2 of 2)
+      description: |
+        Four-eyes (409 `four_eyes_violation`): same rule as decideTopup — the
+        deciding admin must not be the requester, nor an admin whose account
+        the requester created or whose password the requester reset; applies
+        to approve and reject alike. Only `pending` requests can be decided
+        (409 `already_decided`). Approval posts the ledger transaction (ref
+        `adjustment:<id>`); a debit larger than the available balance → 422
+        `insufficient_funds` and the request stays pending. `note` is required
+        for reject (422 `note_required`).
+      x-permission: wallet.adjust.approve
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecisionRequest' }
+      responses:
+        '200':
+          description: Decided.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Adjustment' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ----------------------------------------------------------- price lists
+  /price-lists:
+    get:
+      tags: [priceLists]
+      operationId: listPriceLists
+      summary: List price lists (summaries without items)
+      x-permission: pricelists.read
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - { name: q, in: query, description: 'Name substring.', schema: { type: string } }
+      responses:
+        '200':
+          description: Price lists; the default list first, then by name.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceListPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [priceLists]
+      operationId: createPriceList
+      summary: Create a price list with its first version
+      description: |
+        `isDefault: true` makes it the default list and clears the previous
+        default in the same transaction (exactly one default exists).
+      x-permission: pricelists.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PriceListCreate' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /price-lists/{priceListId}:
+    parameters: [{ $ref: '#/components/parameters/PriceListId' }]
+    get:
+      tags: [priceLists]
+      operationId: getPriceList
+      summary: Get a price list with the version in effect and the next scheduled one
+      x-permission: pricelists.read
+      parameters:
+        - name: at
+          in: query
+          description: Instant to resolve `effective` and `next` for; default now.
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Price list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [priceLists]
+      operationId: updatePriceList
+      summary: Rename a price list or make it the default
+      description: |
+        `isDefault: true` clears the previous default in the same transaction.
+        `isDefault: false` on the current default → 409 `default_required`
+        (make another list the default instead). Prices change only through
+        new versions.
+      x-permission: pricelists.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PriceListUpdate' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /price-lists/{priceListId}/versions:
+    parameters: [{ $ref: '#/components/parameters/PriceListId' }]
+    get:
+      tags: [priceLists]
+      operationId: listPriceListVersions
+      summary: Version history of a price list, including scheduled versions
+      x-permission: pricelists.read
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Versions, highest version number first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceListVersionPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [priceLists]
+      operationId: createPriceListVersion
+      summary: Schedule a new version of a price list
+      description: |
+        Versions are immutable. The version in effect at instant t is the one
+        with the greatest `effectiveFrom` ≤ t (ties → the higher version
+        number), so a scheduled mistake is corrected by posting another version
+        with the same `effectiveFrom`. `effectiveFrom` defaults to now and may
+        not be in the past (422 `effective_from_in_past`); messages already
+        priced keep their price. Each (channel, operator, encoding, lineClass)
+        may appear once (422 `duplicate_price_item`).
+      x-permission: pricelists.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PriceListVersionCreate' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceListVersion' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /tax-rates:
+    get:
+      tags: [priceLists]
+      operationId: listTaxRates
+      summary: Statutory VAT and per-part levy, effective-dated (system-wide)
+      x-permission: pricelists.read
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Tax rates, latest effectiveFrom first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaxRatePage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [priceLists]
+      operationId: createTaxRate
+      summary: Schedule a new VAT/levy rate (e.g. after a budget-law change)
+      description: |
+        Applies to every price list from `effectiveFrom`; billing.Pricer reads
+        the rate in effect at QuoteRequest.At. Same effective-dating rules as
+        price-list versions (latest `effectiveFrom` ≤ t wins, ties → the later
+        entry; no past dates: 422 `effective_from_in_past`).
+      x-permission: pricelists.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaxRateCreate' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaxRate' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ------------------------------------------------------------- templates
+  /templates:
+    get:
+      tags: [templates]
+      operationId: listTemplates
+      summary: List templates (e.g. the review queue)
+      x-permission: templates.read
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - { name: tenantId, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/TemplateStatus' } }
+      responses:
+        '200':
+          description: Templates, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TemplatePage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [templates]
+      operationId: createTemplate
+      summary: Create a template on behalf of a tenant (starts pending review)
+      description: |
+        Requires tenants.write (acting for the tenant); review is a separate
+        permission (templates.review). `paramCount` is derived from the
+        placeholders; non-contiguous placeholders → 422 `invalid_placeholders`.
+      x-permission: tenants.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TemplateCreate' }
+      responses:
+        '201':
+          description: Created (pending).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Template' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /templates/{templateId}:
+    parameters: [{ $ref: '#/components/parameters/TemplateId' }]
+    get:
+      tags: [templates]
+      operationId: getTemplate
+      summary: Get one template
+      x-permission: templates.read
+      responses:
+        '200':
+          description: Template.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Template' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /templates/{templateId}/decision:
+    parameters: [{ $ref: '#/components/parameters/TemplateId' }]
+    post:
+      tags: [templates]
+      operationId: decideTemplate
+      summary: Approve or reject a pending template
+      description: |
+        Only `pending` templates can be decided (409 `already_decided`). On
+        reject `note` is required (422 `note_required`) and becomes
+        `rejectReason`.
+      x-permission: templates.review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DecisionRequest' }
+      responses:
+        '200':
+          description: Decided.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Template' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /templates/{templateId}/provider-refs/{providerAccountId}:
+    parameters:
+      - $ref: '#/components/parameters/TemplateId'
+      - $ref: '#/components/parameters/ProviderAccountId'
+    put:
+      tags: [templates]
+      operationId: setTemplateProviderRef
+      summary: Map the template to a provider-side id for one account (e.g. PishgamRayan otpId)
+      description: |
+        Creates or replaces the mapping for this account. Only for `approved`
+        templates (409 `template_not_approved`); unknown account → 404.
+      x-permission: templates.review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TemplateProviderRefUpdate' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Template' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [templates]
+      operationId: deleteTemplateProviderRef
+      summary: Remove the template's provider-side id for one account
+      description: |
+        After removal, sends of this template through this account fail with
+        templates.ErrNoProviderRef until a new id is set. 404 when no mapping
+        exists.
+      x-permission: templates.review
+      responses:
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Template' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ----------------------------------------------------------------- audit
+  /audit-logs:
+    get:
+      tags: [audit]
+      operationId: listAuditLogs
+      summary: Search the audit log
+      x-permission: audit.read
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - { name: actorId, in: query, schema: { type: string, format: uuid } }
+        - { name: entityType, in: query, description: 'e.g. tenant, provider_account.', schema: { type: string } }
+        - { name: entityId, in: query, schema: { type: string } }
+        - { name: action, in: query, description: 'e.g. tenant.update.', schema: { type: string } }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: Audit entries, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditLogPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # -------------------------------------------------------------- settings
+  /settings:
+    get:
+      tags: [settings]
+      operationId: getSettings
+      summary: Effective system settings
+      x-permission: settings.read
+      responses:
+        '200':
+          description: Effective settings (saved values, defaults for unsaved keys).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Settings' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [settings]
+      operationId: updateSettings
+      summary: Replace the system settings
+      description: Full replacement; validated with settings.Settings.Validate (422 `validation_failed`).
+      x-permission: settings.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Settings' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Settings' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: tekma_admin_session
+      description: HttpOnly session cookie set by /auth/totp/verify.
+
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      description: Page size.
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque `nextCursor` from the previous page.
+      schema: { type: string }
+    From:
+      name: from
+      in: query
+      description: Inclusive lower bound.
+      schema: { type: string, format: date-time }
+    To:
+      name: to
+      in: query
+      description: Exclusive upper bound.
+      schema: { type: string, format: date-time }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: |
+        Client-generated unique key (e.g. a UUID created when the form opens).
+        Repeating it within 24h returns the original response instead of
+        creating a second record.
+      schema: { type: string, minLength: 8, maxLength: 128 }
+    AdminId: { name: adminId, in: path, required: true, schema: { type: string, format: uuid } }
+    TenantId: { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+    DocumentId: { name: documentId, in: path, required: true, schema: { type: string, format: uuid } }
+    ApiKeyId: { name: apiKeyId, in: path, required: true, schema: { type: string, format: uuid } }
+    LineId: { name: lineId, in: path, required: true, schema: { type: string, format: uuid } }
+    TemplateId: { name: templateId, in: path, required: true, schema: { type: string, format: uuid } }
+    ProviderAccountId: { name: providerAccountId, in: path, required: true, schema: { type: string, format: uuid } }
+    PriceListId: { name: priceListId, in: path, required: true, schema: { type: string, format: uuid } }
+    TopupId: { name: topupId, in: path, required: true, schema: { type: string, format: uuid } }
+    AdjustmentId: { name: adjustmentId, in: path, required: true, schema: { type: string, format: uuid } }
+
+  responses:
+    BadRequest:
+      description: '`invalid_json`: the body is not a single JSON value of the schema (`errors[].code` names the reason); `invalid_request`: a path/query/header parameter that does not parse.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: '`unauthorized` (no or expired session) or an auth-specific code documented on the operation.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: '`forbidden` (missing the operation''s x-permission; detail names it) or `password_change_required`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: '`not_found`: the resource in the path (or a referenced id) does not exist.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Conflicts with the current state; `code` is documented on the operation.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PayloadTooLarge:
+      description: '`file_too_large`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unprocessable:
+      description: '`validation_failed` with `errors[]`, or a domain code documented on the operation.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    TooManyRequests:
+      description: '`too_many_attempts` / `rate_limited`; retry after the given delay.'
+      headers:
+        Retry-After:
+          description: Seconds to wait.
+          schema: { type: integer }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    BadGateway:
+      description: '`provider_error`: the upstream provider call failed; detail carries the provider error class and code.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Problem:
+      description: Any other error (including 500 `internal`).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    # ------------------------------------------------------------ common
+    Problem:
+      type: object
+      description: RFC 9457 problem details (platform/httpx.WriteError).
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, description: 'https://docs.tekmapayamak.ir/errors/<code>' }
+        title: { type: string }
+        status: { type: integer }
+        code: { type: string, description: 'Stable machine code, e.g. invalid_credentials.' }
+        detail: { type: string }
+        instance: { type: string }
+        requestId: { type: string }
+        errors:
+          type: array
+          items: { $ref: '#/components/schemas/ProblemFieldError' }
+    ProblemFieldError:
+      type: object
+      required: [field, code, message]
+      properties:
+        field: { type: string, description: 'JSON field path in the request body, e.g. config.port.' }
+        code: { type: string }
+        message: { type: string }
+
+    Decision:
+      type: string
+      enum: [approve, reject]
+    DecisionRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision: { $ref: '#/components/schemas/Decision' }
+        note: { type: string, maxLength: 1000, description: Required (min 3 characters) when rejecting. }
+    ApprovalStatus:
+      type: string
+      description: Two-step (four-eyes) request state.
+      enum: [pending, approved, rejected]
+
+    StoredFile:
+      type: object
+      required: [id, fileName, contentType, size, sha256, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        fileName: { type: string }
+        contentType: { type: string, enum: [image/jpeg, image/png, application/pdf] }
+        size: { type: integer, format: int64, description: Bytes. }
+        sha256: { type: string, description: Hex SHA-256 of the content. }
+        createdAt: { type: string, format: date-time }
+    FileUpload:
+      type: object
+      required: [file]
+      properties:
+        file: { type: string, format: binary, description: 'JPEG, PNG or PDF, at most 10 MiB.' }
+
+    # -------------------------------------------------------------- auth
+    LoginRequest:
+      type: object
+      required: [identifier, password]
+      properties:
+        identifier: { type: string, description: Email or mobile. }
+        password: { type: string, format: password }
+    LoginChallenge:
+      type: object
+      required: [challengeId, next, expiresAt]
+      properties:
+        challengeId: { type: string }
+        next:
+          type: string
+          description: '`totp_enroll` on first login or after reset-totp; otherwise `totp_verify`.'
+          enum: [totp_verify, totp_enroll]
+        expiresAt: { type: string, format: date-time }
+    TotpVerifyRequest:
+      type: object
+      required: [challengeId, code]
+      properties:
+        challengeId: { type: string }
+        code: { type: string, pattern: '^[0-9]{6}$' }
+    TotpEnrollRequest:
+      type: object
+      required: [challengeId]
+      properties:
+        challengeId: { type: string }
+    TotpEnrollment:
+      type: object
+      required: [otpauthUrl, secret]
+      properties:
+        otpauthUrl: { type: string }
+        secret: { type: string, description: Base32 secret for manual entry. }
+    PasswordChangeRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: { type: string, format: password, description: The temporary password during a forced change. }
+        newPassword: { type: string, format: password, minLength: 12, maxLength: 128 }
+    Me:
+      type: object
+      required: [admin, permissions, csrfToken, mustChangePassword]
+      properties:
+        admin: { $ref: '#/components/schemas/Admin' }
+        permissions:
+          type: array
+          description: Effective permissions (union of the admin's roles); the UI hides what is not granted.
+          items: { $ref: '#/components/schemas/Permission' }
+        csrfToken: { type: string, description: Send as X-CSRF-Token on every non-GET request. }
+        mustChangePassword:
+          type: boolean
+          description: |
+            True while the session was opened with a temporary password. The UI
+            must show only the change-password screen; every operation outside
+            /auth/* returns 403 `password_change_required`.
+
+    # ------------------------------------------------------------ admins
+    Permission:
+      type: string
+      description: |
+        Fine-grained admin capability (iam.Permission). Values are stable API
+        identifiers: never renamed, only added (new values go here and into
+        internal/iam together). Operations in messaging.yaml use these values
+        in their `x-permission`.
+      enum:
+        - tenants.read
+        - tenants.write
+        - tenants.kyc
+        - apikeys.manage
+        - lines.read
+        - lines.write
+        - providers.read
+        - providers.manage
+        - wallet.read
+        - wallet.topup.create
+        - wallet.topup.approve
+        - wallet.adjust.create
+        - wallet.adjust.approve
+        - pricelists.read
+        - pricelists.write
+        - templates.read
+        - templates.review
+        - admins.read
+        - admins.manage
+        - audit.read
+        - settings.read
+        - settings.manage
+        - messages.read
+        - messages.manage
+        - moderation.review
+        - smart.manage
+        - voice.manage
+        - reports.read
+      x-enum-varnames: [TenantsRead, TenantsWrite, TenantsKYC, APIKeysManage, LinesRead, LinesWrite, ProvidersRead, ProvidersManage, WalletRead, TopupCreate, TopupApprove, AdjustCreate, AdjustApprove, PriceListsRead, PriceListsWrite, TemplatesRead, TemplatesReview, AdminsRead, AdminsManage, AuditRead, SettingsRead, SettingsManage, MessagesRead, MessagesManage, ModerationReview, SmartManage, VoiceManage, ReportsRead]
+    RoleName:
+      type: string
+      description: |
+        Fixed roles (iam.Role). Effective permissions are the union of an
+        admin's roles; the mapping (iam.RolePermissions) is mirrored in
+        `x-role-permissions`:
+        - super_admin: every permission
+        - finance: wallet.*, pricelists.*, tenants.read, reports.read, audit.read
+        - support: tenants.read, tenants.write, apikeys.manage, lines.read,
+          templates.read, messages.read
+        - compliance: tenants.read, tenants.kyc, templates.read,
+          templates.review, moderation.review, messages.read, audit.read
+        - operations: providers.*, lines.*, messages.*, settings.read,
+          reports.read, voice.manage, smart.manage
+        - read_only: every *.read permission
+      enum: [super_admin, finance, support, compliance, operations, read_only]
+      x-role-permissions:
+        super_admin: ['*']
+        finance: [wallet.read, wallet.topup.create, wallet.topup.approve, wallet.adjust.create, wallet.adjust.approve, pricelists.read, pricelists.write, tenants.read, reports.read, audit.read]
+        support: [tenants.read, tenants.write, apikeys.manage, lines.read, templates.read, messages.read]
+        compliance: [tenants.read, tenants.kyc, templates.read, templates.review, moderation.review, messages.read, audit.read]
+        operations: [providers.read, providers.manage, lines.read, lines.write, messages.read, messages.manage, settings.read, reports.read, voice.manage, smart.manage]
+        read_only: [tenants.read, lines.read, providers.read, wallet.read, pricelists.read, templates.read, admins.read, audit.read, settings.read, messages.read, reports.read]
+    Role:
+      type: object
+      required: [name, permissions]
+      properties:
+        name: { $ref: '#/components/schemas/RoleName' }
+        permissions: { type: array, items: { $ref: '#/components/schemas/Permission' } }
+    RoleList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Role' } }
+        nextCursor: { type: string, nullable: true }
+
+    AdminStatus:
+      type: string
+      description: '`locked` = temporarily locked after failed logins; set `active` to unlock.'
+      enum: [active, disabled, locked]
+    Admin:
+      type: object
+      required: [id, name, email, roles, status, totpEnrolled, mustChangePassword, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        email: { type: string, format: email }
+        mobile: { type: string, nullable: true }
+        roles: { type: array, items: { $ref: '#/components/schemas/RoleName' } }
+        status: { $ref: '#/components/schemas/AdminStatus' }
+        totpEnrolled: { type: boolean }
+        mustChangePassword: { type: boolean, description: Holds a temporary password not yet changed. }
+        lastLoginAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+    AdminCreate:
+      type: object
+      required: [name, email, roles]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        email: { type: string, format: email }
+        mobile: { type: string }
+        roles: { type: array, minItems: 1, uniqueItems: true, items: { $ref: '#/components/schemas/RoleName' } }
+    AdminCreated:
+      type: object
+      required: [admin, temporaryPassword, temporaryPasswordExpiresAt]
+      properties:
+        admin: { $ref: '#/components/schemas/Admin' }
+        temporaryPassword: { type: string, description: Shown once; hand it to the new admin out of band. }
+        temporaryPasswordExpiresAt: { type: string, format: date-time }
+    AdminUpdate:
+      type: object
+      description: PATCH body (absent = unchanged, null = clear).
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        mobile: { type: string, nullable: true }
+        roles: { type: array, minItems: 1, uniqueItems: true, items: { $ref: '#/components/schemas/RoleName' } }
+        status:
+          type: string
+          description: '`active` also unlocks a locked admin.'
+          enum: [active, disabled]
+    AdminPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Admin' } }
+        nextCursor: { type: string, nullable: true }
+    TemporaryPassword:
+      type: object
+      required: [temporaryPassword, expiresAt]
+      properties:
+        temporaryPassword: { type: string, description: Shown once. }
+        expiresAt: { type: string, format: date-time }
+
+    # ----------------------------------------------------------- tenants
+    TenantStatus:
+      type: string
+      description: |
+        pending_kyc = created, may not send; active = may send (requires
+        kycStatus verified); suspended = blocked by an admin; closed =
+        terminated.
+      enum: [pending_kyc, active, suspended, closed]
+    TenantType:
+      type: string
+      enum: [individual, company]
+    KycStatus:
+      type: string
+      description: |
+        not_submitted = no documents; pending = documents uploaded, awaiting
+        review; verified = approved (required for status active); rejected =
+        rejected or revoked (uploading a document resubmits → pending).
+      enum: [not_submitted, pending, verified, rejected]
+    Tenant:
+      type: object
+      required: [id, name, type, status, kycStatus, contactMobile, refundUndelivered, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        type: { $ref: '#/components/schemas/TenantType' }
+        nationalId: { type: string, nullable: true, description: کد ملی (individual) or شناسه ملی (company). }
+        contactName: { type: string, nullable: true }
+        contactMobile: { type: string, description: Canonical 989XXXXXXXXX. }
+        contactEmail: { type: string, nullable: true }
+        status: { $ref: '#/components/schemas/TenantStatus' }
+        kycStatus: { $ref: '#/components/schemas/KycStatus' }
+        kycNote: { type: string, nullable: true, description: Reviewer note of the last KYC decision (the reason when rejected). }
+        kycReviewedAt: { type: string, format: date-time, nullable: true }
+        kycReviewedBy: { type: string, format: uuid, nullable: true, description: Admin id. }
+        priceListId: { type: string, format: uuid, nullable: true, description: null = the default price list. }
+        dailyMessageLimit: { type: integer, format: int64, nullable: true, description: 'Override; null = settings.defaultDailyMessageLimit.' }
+        maxTps: { type: integer, nullable: true, description: 'Override; null = settings.defaultMaxTps.' }
+        refundUndelivered:
+          type: boolean
+          description: |
+            Refund messages that end UNDELIVERED, EXPIRED or UNKNOWN. false (the
+            default, market practice) keeps them charged. Rejections, FAILED and
+            CANCELED are always refunded.
+        note: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    TenantCreate:
+      type: object
+      required: [name, type, contactMobile]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 200 }
+        type: { $ref: '#/components/schemas/TenantType' }
+        nationalId: { type: string, pattern: '^[0-9]{10,11}$' }
+        contactName: { type: string }
+        contactMobile: { type: string }
+        contactEmail: { type: string, format: email }
+        priceListId: { type: string, format: uuid, description: Omit for the default list. }
+        dailyMessageLimit: { type: integer, format: int64, minimum: 1 }
+        maxTps: { type: integer, minimum: 1 }
+        refundUndelivered: { type: boolean, default: false }
+        note: { type: string }
+    TenantUpdate:
+      type: object
+      description: PATCH body (absent = unchanged, null = clear / back to the system default).
+      properties:
+        name: { type: string, minLength: 2, maxLength: 200 }
+        nationalId: { type: string, nullable: true, pattern: '^[0-9]{10,11}$' }
+        contactName: { type: string, nullable: true }
+        contactMobile: { type: string }
+        contactEmail: { type: string, format: email, nullable: true }
+        priceListId: { type: string, format: uuid, nullable: true, description: null = the default price list. }
+        dailyMessageLimit: { type: integer, format: int64, minimum: 1, nullable: true, description: null = system default. }
+        maxTps: { type: integer, minimum: 1, nullable: true, description: null = system default. }
+        refundUndelivered: { type: boolean }
+        note: { type: string, nullable: true }
+    TenantStatusRequest:
+      type: object
+      required: [status, reason]
+      properties:
+        status: { $ref: '#/components/schemas/TenantStatus' }
+        reason: { type: string, minLength: 3, maxLength: 1000 }
+    TenantPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Tenant' } }
+        nextCursor: { type: string, nullable: true }
+
+    KycDocumentType:
+      type: string
+      enum: [national_card, birth_certificate, official_gazette, company_registration, business_license, other]
+    KycDocument:
+      type: object
+      required: [id, tenantId, type, fileName, contentType, size, sha256, uploadedBy, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        type: { $ref: '#/components/schemas/KycDocumentType' }
+        fileName: { type: string }
+        contentType: { type: string, enum: [image/jpeg, image/png, application/pdf] }
+        size: { type: integer, format: int64, description: Bytes. }
+        sha256: { type: string, description: Hex SHA-256 of the content. }
+        note: { type: string, nullable: true }
+        uploadedBy: { type: string, format: uuid, description: Admin id. }
+        createdAt: { type: string, format: date-time }
+    KycDocumentUpload:
+      type: object
+      required: [file, type]
+      properties:
+        file: { type: string, format: binary, description: 'JPEG, PNG or PDF, at most 10 MiB.' }
+        type: { $ref: '#/components/schemas/KycDocumentType' }
+        note: { type: string, maxLength: 1000 }
+    KycDocumentList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/KycDocument' } }
+        nextCursor: { type: string, nullable: true }
+
+    # ---------------------------------------------------------- api keys
+    ApiScope:
+      type: string
+      description: Public API key scope (tenant.Scope).
+      enum: ['sms:send', 'otp:send', 'voice:send', 'messages:read', 'inbound:read', 'account:read']
+      x-enum-varnames: [SMSSend, OTPSend, VoiceSend, MessagesRead, InboundRead, AccountRead]
+    ApiKey:
+      type: object
+      required: [id, tenantId, name, prefix, scopes, allowedIps, live, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        name: { type: string }
+        prefix: { type: string, description: 'First characters for identification, e.g. sk_live_3f9a.' }
+        scopes: { type: array, items: { $ref: '#/components/schemas/ApiScope' } }
+        allowedIps:
+          type: array
+          description: IPs or CIDRs allowed to use the key; empty = any IP.
+          items: { type: string }
+        live:
+          type: boolean
+          description: |
+            `true` = sk_live_ key (real traffic). `false` = sk_test_ sandbox
+            key (tenant.APIKeyPrincipal.Live = false), in every environment:
+            messaging never calls a real provider for it and simulates the
+            outcome in-process (as the fake provider would), never holds or
+            charges the wallet, and does not count it against the tenant's
+            limits (e.g. dailyMessageLimit).
+        lastUsedAt: { type: string, format: date-time, nullable: true }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        revokedAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+    ApiKeyCreate:
+      type: object
+      required: [name, scopes]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        scopes: { type: array, minItems: 1, uniqueItems: true, items: { $ref: '#/components/schemas/ApiScope' } }
+        allowedIps: { type: array, description: 'IPs or CIDRs; omitted or empty = any IP.', items: { type: string } }
+        live: { type: boolean, default: true, description: '`false` issues an sk_test_ sandbox key; see ApiKey.live.' }
+        expiresAt: { type: string, format: date-time }
+    ApiKeyCreated:
+      type: object
+      required: [apiKey, secret]
+      properties:
+        apiKey: { $ref: '#/components/schemas/ApiKey' }
+        secret: { type: string, example: 'sk_live_3f9a...', description: 'Shown exactly once; only a hash is stored.' }
+    ApiKeyUpdate:
+      type: object
+      description: PATCH body (absent = unchanged, null = clear). The secret never changes.
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        scopes: { type: array, minItems: 1, uniqueItems: true, items: { $ref: '#/components/schemas/ApiScope' } }
+        allowedIps: { type: array, description: 'Replaces the list; empty = any IP.', items: { type: string } }
+        expiresAt: { type: string, format: date-time, nullable: true, description: null = never expires. }
+    ApiKeyList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ApiKey' } }
+        nextCursor: { type: string, nullable: true }
+
+    # ------------------------------------------------------------- lines
+    LineClass:
+      type: string
+      enum: [advertising, service, otp]
+    LineType:
+      type: string
+      enum: [sms, voice]
+    LineStatus:
+      type: string
+      enum: [active, inactive, expired]
+    Line:
+      type: object
+      required: [id, number, type, class, status, shared, inbound, providerAccountIds, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, description: 'Exactly as providers expect it, e.g. 50003123.' }
+        type: { $ref: '#/components/schemas/LineType' }
+        class: { $ref: '#/components/schemas/LineClass' }
+        status: { $ref: '#/components/schemas/LineStatus' }
+        tenantId: { type: string, format: uuid, nullable: true, description: Dedicated tenant; null when shared or unassigned. }
+        shared: { type: boolean }
+        inbound:
+          type: boolean
+          description: |
+            Collect MO (mobile-originated) messages sent to this number
+            (lines.Line.Inbound): pull providers poll it while the line is
+            `active`, push providers' deliveries to it are accepted. MO
+            includes opt-out replies (e.g. لغو11), so turning it off on an
+            advertising line stops opt-out handling for that number. Only
+            meaningful for `sms` lines; always `false` for `voice` lines.
+        providerAccountIds:
+          type: array
+          description: Upstream accounts serving this number, in preference order.
+          items: { type: string, format: uuid }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        note: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    LineCreate:
+      type: object
+      required: [number, type, class, providerAccountIds]
+      properties:
+        number: { type: string, minLength: 3, maxLength: 20 }
+        type: { $ref: '#/components/schemas/LineType' }
+        class: { $ref: '#/components/schemas/LineClass' }
+        providerAccountIds: { type: array, minItems: 1, uniqueItems: true, items: { type: string, format: uuid } }
+        inbound:
+          type: boolean
+          description: |
+            See Line.inbound. Omitted → `true` for an `sms` line, `false` for
+            a `voice` line; `true` on a `voice` line → 422
+            `validation_failed`.
+        expiresAt: { type: string, format: date-time }
+        note: { type: string }
+    LineUpdate:
+      type: object
+      description: PATCH body (absent = unchanged, null = clear).
+      properties:
+        class: { $ref: '#/components/schemas/LineClass' }
+        status: { $ref: '#/components/schemas/LineStatus' }
+        inbound:
+          type: boolean
+          description: See Line.inbound. `true` on a `voice` line → 422 `validation_failed`.
+        providerAccountIds: { type: array, minItems: 1, uniqueItems: true, items: { type: string, format: uuid } }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        note: { type: string, nullable: true }
+    LineAssignment:
+      type: object
+      required: [tenantId, shared]
+      properties:
+        tenantId: { type: string, format: uuid, nullable: true, description: Dedicated tenant; null = not dedicated. }
+        shared: { type: boolean, description: Shared pool; requires tenantId null. }
+    LinePage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Line' } }
+        nextCursor: { type: string, nullable: true }
+    LineSyncRequest:
+      type: object
+      required: [defaultClass]
+      properties:
+        defaultClass: { $ref: '#/components/schemas/LineClass' }
+        dryRun: { type: boolean, default: false, description: Report what would change without writing. }
+    LineSyncItem:
+      type: object
+      required: [number, type]
+      properties:
+        number: { type: string }
+        type: { $ref: '#/components/schemas/LineType' }
+        lineId: { type: string, format: uuid, nullable: true, description: Inventory line; null for a dry-run creation. }
+    LineSyncResult:
+      type: object
+      required: [providerAccountId, dryRun, created, linked, missing, unchanged]
+      properties:
+        providerAccountId: { type: string, format: uuid }
+        dryRun: { type: boolean }
+        created: { type: array, description: 'Upstream lines added to the inventory (inactive).', items: { $ref: '#/components/schemas/LineSyncItem' } }
+        linked: { type: array, description: 'Existing lines now linked to this account.', items: { $ref: '#/components/schemas/LineSyncItem' } }
+        missing: { type: array, description: 'Lines linked to this account but not listed upstream (unchanged).', items: { $ref: '#/components/schemas/LineSyncItem' } }
+        unchanged: { type: integer, description: Upstream lines already linked to this account. }
+
+    # ------------------------------------------------- provider accounts
+    ProviderKind:
+      type: string
+      enum: [pishgamrayan_ws, pishgamrayan_smart, smpp, fake]
+    ProviderPlacement:
+      type: string
+      description: '`any_process` = built in api and worker; `gateway` = built only in cmd/smpp-gateway (no check/test-send/sync from the Admin API).'
+      enum: [any_process, gateway]
+    ProviderKindInfo:
+      type: object
+      required: [kind, placement]
+      properties:
+        kind: { $ref: '#/components/schemas/ProviderKind' }
+        placement: { $ref: '#/components/schemas/ProviderPlacement' }
+    ProviderKindList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ProviderKindInfo' } }
+        nextCursor: { type: string, nullable: true }
+    ProviderAccountStatus:
+      type: string
+      enum: [active, disabled]
+    CircuitState:
+      type: string
+      description: Runtime routing state (owned by routing).
+      enum: [closed, open, half_open]
+
+    ProviderConfig:
+      description: |
+        Adapter-specific, non-secret settings, typed per kind (discriminator
+        `kind`). The secret (token / bind password) is never part of config.
+        Endpoint-identifying fields (baseUrl; host, port, systemId) can only be
+        changed together with the secret.
+
+        Wire format: this object, exactly as stored and including `kind`, is
+        providers.Account.Config. Adapters accept `kind` and reject a value
+        other than their own Kind(), accept exactly the keys defined here for
+        their kind (unknown keys are an error) and apply the `default` shown
+        here for every absent optional key (the dev-only fake differs: see
+        ProviderConfigFake). Core may therefore store the object with or
+        without defaults filled in.
+      oneOf:
+        - $ref: '#/components/schemas/ProviderConfigPishgamWS'
+        - $ref: '#/components/schemas/ProviderConfigPishgamSmart'
+        - $ref: '#/components/schemas/ProviderConfigSMPP'
+        - $ref: '#/components/schemas/ProviderConfigFake'
+      discriminator:
+        propertyName: kind
+        mapping:
+          pishgamrayan_ws: '#/components/schemas/ProviderConfigPishgamWS'
+          pishgamrayan_smart: '#/components/schemas/ProviderConfigPishgamSmart'
+          smpp: '#/components/schemas/ProviderConfigSMPP'
+          fake: '#/components/schemas/ProviderConfigFake'
+    ProviderConfigPishgamWS:
+      type: object
+      description: PishgamRayan web service (SMS, OTP, voice).
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [pishgamrayan_ws] }
+        baseUrl:
+          type: string
+          format: uri
+          description: |
+            Omit for the official endpoint (https://smsapi.pishgamrayan.com),
+            which is always allowed. Any other value must be listed in the
+            server's PROVIDER_BASE_URL_ALLOWLIST (comma-separated absolute
+            URLs), else 422 `base_url_not_allowed`. In staging and prod the
+            allowlist may hold only https URLs on non-loopback, non-private
+            hosts (checked at startup), and an empty allowlist means only the
+            official endpoint; dev lists the local pishgamsim.
+            Endpoint-identifying.
+        timeoutSeconds:
+          type: integer
+          minimum: 1
+          maximum: 60
+          default: 30
+          description: |
+            Per-request deadline for this account's provider calls. Adapters
+            use the shared HTTP client (providers.FactoryDeps.HTTPClient)
+            unchanged and apply this value only as a per-request context
+            deadline, so the effective timeout is
+            min(timeoutSeconds, PROVIDER_HTTP_TIMEOUT): values above the
+            server's PROVIDER_HTTP_TIMEOUT (default 30s) have no further
+            effect.
+    ProviderConfigPishgamSmart:
+      type: object
+      description: PishgamRayan SmartSMS (location-based) web service.
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [pishgamrayan_smart] }
+        baseUrl:
+          type: string
+          format: uri
+          description: Same rules as ProviderConfigPishgamWS.baseUrl. Endpoint-identifying.
+        timeoutSeconds:
+          type: integer
+          minimum: 1
+          maximum: 60
+          default: 30
+          description: Same rules as ProviderConfigPishgamWS.timeoutSeconds (effective timeout = min(timeoutSeconds, PROVIDER_HTTP_TIMEOUT)).
+    ProviderConfigSMPP:
+      type: object
+      description: Direct operator/aggregator SMPP 3.4 connection (served by cmd/smpp-gateway).
+      required: [kind, host, port, systemId]
+      properties:
+        kind: { type: string, enum: [smpp] }
+        host: { type: string, minLength: 1, maxLength: 253, description: Hostname or IP. Endpoint-identifying. }
+        port: { type: integer, minimum: 1, maximum: 65535, default: 2775, description: Endpoint-identifying. }
+        systemId: { type: string, minLength: 1, maxLength: 15, description: Bind system_id. Endpoint-identifying. }
+        systemType: { type: string, maxLength: 12, default: '' }
+        bindType:
+          type: string
+          description: '`trx` = transceiver binds; `tx_rx` = separate transmitter and receiver binds.'
+          enum: [trx, tx_rx]
+          default: trx
+        binds: { type: integer, minimum: 1, maximum: 16, default: 1, description: Parallel binds (per direction for tx_rx). }
+        tps: { type: integer, minimum: 1, maximum: 10000, default: 50, description: Max submit_sm per second across all binds. }
+        windowSize: { type: integer, minimum: 1, maximum: 1000, default: 10, description: Max unacknowledged PDUs per bind. }
+        enquireLinkSeconds: { type: integer, minimum: 5, maximum: 300, default: 30 }
+        sourceTon: { type: integer, minimum: 0, maximum: 6, default: 0 }
+        sourceNpi: { type: integer, minimum: 0, maximum: 18, default: 0 }
+        destTon: { type: integer, minimum: 0, maximum: 6, default: 1 }
+        destNpi: { type: integer, minimum: 0, maximum: 18, default: 1 }
+        concatMode:
+          type: string
+          description: 'Long-message mode: 8-bit or 16-bit UDH reference, SAR TLVs, or message_payload.'
+          enum: [udh8, udh16, sar, payload]
+          default: udh8
+        egressNote: { type: string, maxLength: 500, description: 'Free text, e.g. which egress IP/VPN the operator whitelisted.' }
+    ProviderConfigFake:
+      type: object
+      description: |
+        In-memory fake provider for dev and tests (fake.ParseConfig). The
+        kind is registered only when TEKMA_ENV is dev or test; elsewhere
+        createProviderAccount answers 422 `unknown_kind`. Behaves like
+        PishgamRayan by default and accepts every unscripted recipient.
+        Every option is optional; an absent option keeps the running
+        instance's current value (initially the default shown), so turn an
+        option off by setting it explicitly (e.g. `autoDeliver: false`).
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [fake] }
+        autoDeliver:
+          type: boolean
+          default: false
+          description: |
+            DLR polls report DELIVERED for every recipient that is not yet
+            final once `autoDeliverAfter` has passed since its submit.
+            Without it, accepted messages stay SUBMITTED unless a test
+            scripts a status.
+        autoDeliverAfter:
+          type: string
+          default: 0s
+          example: 10s
+          description: Go duration (time.ParseDuration, e.g. `10s`, `1m30s`); must not be negative.
+        reject:
+          type: object
+          description: |
+            Recipients the fake refuses at submit: canonical MSISDN
+            (`989XXXXXXXXX`, matched exactly, not normalized; any other key
+            → 422 `invalid_config`) → the final rejection status reported
+            for it. Entries are added to the running instance's scripts;
+            numbers not listed keep theirs.
+          additionalProperties: { $ref: '#/components/schemas/ProviderRejectionStatus' }
+          example: { '989120000000': REJECTED_BLACKLIST }
+        maxRecipientsPerCall:
+          type: integer
+          minimum: 0
+          default: 100
+          description: Capabilities.MaxRecipientsPerCall; 0 = no limit.
+        maxTotalParts:
+          type: integer
+          minimum: 0
+          default: 100
+          description: Capabilities.MaxTotalParts (sum of SMS parts over all recipients of one call); 0 = no limit.
+        inboundPageSize:
+          type: integer
+          minimum: 0
+          default: 100
+          description: Maximum MO messages per inbound page (the rest are reported as truncated); 0 = no limit.
+    ProviderRejectionStatus:
+      type: string
+      description: |
+        The final MessageStatus values that mean the provider refused the
+        message (providers.Status IsRejection, without CANCELED).
+      enum: [REJECTED_BLACKLIST, REJECTED_CONTENT, REJECTED_SENDER, REJECTED_INVALID, FAILED_PROVIDER, FAILED]
+      x-enum-varnames: [RejectedBlacklist, RejectedContent, RejectedSender, RejectedInvalid, FailedProvider, Failed]
+
+    ProviderAccount:
+      type: object
+      required: [id, kind, name, status, hasSecret, config, lastCheck, circuitChangedAt, createdAt, configUpdatedAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        kind:
+          description: Always equal to `config.kind`; fixed at creation.
+          allOf: [{ $ref: '#/components/schemas/ProviderKind' }]
+        name: { type: string }
+        status: { $ref: '#/components/schemas/ProviderAccountStatus' }
+        hasSecret: { type: boolean, description: A secret is stored (it is never returned). }
+        config: { $ref: '#/components/schemas/ProviderConfig' }
+        maxQps: { type: integer, nullable: true, description: null = default. }
+        maxConcurrency: { type: integer, nullable: true, description: null = default. }
+        circuit: { $ref: '#/components/schemas/CircuitState' }
+        circuitChangedAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When `circuit` entered its current state (provideraccounts.Record.CircuitChangedAt); null when routing never recorded a transition (the circuit is then `closed`).
+        lastCheck:
+          description: Latest connectivity/auth probe (the check action or a scheduled health probe; provideraccounts.Record.LastCheck); null when the account was never checked.
+          type: object
+          nullable: true
+          allOf: [{ $ref: '#/components/schemas/ProviderLastCheck' }]
+        lastBalance: { type: integer, format: int64, nullable: true, description: 'Rial, from the last balance sync.' }
+        lastBalanceAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        configUpdatedAt:
+          type: string
+          format: date-time
+          description: |
+            Read-only, set by the server. Last change of the adapter
+            configuration: config, secret (including
+            setProviderAccountSecret) or status. The source of
+            providers.Account.Version, so a change rebuilds the account's
+            running adapters (for SMPP a re-bind). Never changed by name,
+            maxQps or maxConcurrency edits or by runtime state (balance,
+            check, circuit). Equal to createdAt until the first such change.
+        updatedAt:
+          type: string
+          format: date-time
+          description: Last change of any field of the account, including runtime state (balance, check, circuit). Not the adapter version; see configUpdatedAt.
+    ProviderLastCheck:
+      type: object
+      description: One connectivity/auth probe result (provideraccounts.CheckResult).
+      required: [checkedAt, ok, error, egressIp]
+      properties:
+        checkedAt: { type: string, format: date-time }
+        ok: { type: boolean, description: Authentication and connectivity succeeded. }
+        error: { type: string, nullable: true, description: 'Short, sanitized reason when ok is false (never secrets or full numbers); null when ok.' }
+        egressIp: { type: string, nullable: true, description: 'Our public IP as the provider saw it; null when the adapter cannot report it.' }
+    ProviderAccountCreate:
+      type: object
+      required: [name, config]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        config: { $ref: '#/components/schemas/ProviderConfig' }
+        secret: { type: string, format: password, description: Token or bind password; write-only. }
+        maxQps: { type: integer, minimum: 1 }
+        maxConcurrency: { type: integer, minimum: 1 }
+    ProviderAccountUpdate:
+      type: object
+      description: PATCH body (absent = unchanged, null = clear / default).
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        status: { $ref: '#/components/schemas/ProviderAccountStatus' }
+        config: { $ref: '#/components/schemas/ProviderConfig' }
+        secret:
+          type: string
+          format: password
+          description: Required when `config` changes an endpoint-identifying field; replaces the stored secret.
+        maxQps: { type: integer, minimum: 1, nullable: true }
+        maxConcurrency: { type: integer, minimum: 1, nullable: true }
+    ProviderAccountList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ProviderAccount' } }
+        nextCursor: { type: string, nullable: true }
+    ProviderSecret:
+      type: object
+      required: [secret]
+      properties:
+        secret: { type: string, format: password, minLength: 1 }
+    ProviderLine:
+      type: object
+      required: [number, type]
+      properties:
+        number: { type: string }
+        type: { $ref: '#/components/schemas/LineType' }
+    ProviderCheck:
+      type: object
+      required: [ok, checkedAt, latencyMs]
+      properties:
+        ok: { type: boolean, description: Authentication and connectivity succeeded. }
+        checkedAt: { type: string, format: date-time }
+        latencyMs: { type: integer, description: Round-trip time of the check. }
+        errorCode: { type: string, nullable: true, description: 'Provider error code, e.g. pishgam.66.' }
+        error: { type: string, nullable: true, description: Human-readable error. }
+        egressIp:
+          type: string
+          nullable: true
+          description: |
+            Our public IP as the provider sees it (PishgamRayan GetIp); compare
+            with the IP whitelisted at the provider. null when the adapter
+            cannot report it.
+        balance: { type: integer, format: int64, nullable: true, description: Rial; null when unsupported. }
+        lines:
+          type: array
+          description: Lines registered upstream; empty when unsupported.
+          items: { $ref: '#/components/schemas/ProviderLine' }
+    ProviderTestSendRequest:
+      type: object
+      required: [recipient, body]
+      properties:
+        sender:
+          type: string
+          description: Line number as the provider knows it; omit to use the first active inventory line linked to this account.
+        recipient: { type: string, description: Must be one of settings.alertMobiles (team numbers). }
+        body: { type: string, minLength: 1, maxLength: 1000 }
+    ProviderErrorClass:
+      type: string
+      description: providers.ErrorClass.
+      enum: [permanent, transient, account_blocked, outside_window, rate_limited, ambiguous]
+    ProviderErrorScope:
+      type: string
+      description: |
+        providers.ErrorScope: what a provider failure is about (routing keys
+        circuit breakers and failover on it). `request` = the content or
+        parameters; `recipient` = one destination number; `sender_line` =
+        the sender line on this account; `template` = the provider-side
+        template on this account; `capability` = an operation this account
+        cannot perform; `account` = the whole upstream account.
+      enum: [request, recipient, sender_line, template, capability, account]
+    MessageStatus:
+      type: string
+      description: |
+        providers.Status, the unified message lifecycle status shared by
+        messaging, DLR handling and every adapter (see
+        internal/providers/status.go for the transition table).
+      enum:
+        - ACCEPTED
+        - DEFERRED
+        - QUEUED
+        - SUBMITTING
+        - SUBMITTED
+        - QUEUED_AT_PROVIDER
+        - SENT_TO_OPERATOR
+        - DELIVERED
+        - UNDELIVERED
+        - EXPIRED
+        - UNKNOWN
+        - REJECTED_BLACKLIST
+        - REJECTED_CONTENT
+        - REJECTED_SENDER
+        - REJECTED_INVALID
+        - FAILED_PROVIDER
+        - FAILED
+        - AMBIGUOUS
+        - CANCELED
+      x-enum-varnames:
+        - Accepted
+        - Deferred
+        - Queued
+        - Submitting
+        - Submitted
+        - QueuedAtProvider
+        - SentToOperator
+        - Delivered
+        - Undelivered
+        - Expired
+        - Unknown
+        - RejectedBlacklist
+        - RejectedContent
+        - RejectedSender
+        - RejectedInvalid
+        - FailedProvider
+        - Failed
+        - Ambiguous
+        - Canceled
+    ProviderTestSendResult:
+      type: object
+      required: [accepted, sentAt, latencyMs]
+      properties:
+        accepted: { type: boolean, description: The provider took responsibility for the message. }
+        status:
+          description: 'Unified status after submit, e.g. SUBMITTED or REJECTED_SENDER.'
+          allOf: [{ $ref: '#/components/schemas/MessageStatus' }]
+        batchRef: { type: string, nullable: true, description: Provider batch id. }
+        providerRef: { type: string, nullable: true }
+        rawCode: { type: string, nullable: true, description: Provider-native response code. }
+        errorClass:
+          description: providers.Error.Class of the failure; absent when there was none.
+          allOf: [{ $ref: '#/components/schemas/ProviderErrorClass' }]
+        errorScope:
+          description: providers.Error.Scope of the failure (Error.EffectiveScope); absent when there was none.
+          allOf: [{ $ref: '#/components/schemas/ProviderErrorScope' }]
+        errorCode: { type: string, nullable: true }
+        error: { type: string, nullable: true }
+        sender: { type: string, description: Sender line actually used. }
+        sentAt: { type: string, format: date-time }
+        latencyMs: { type: integer }
+    ProviderBalanceSnapshot:
+      type: object
+      required: [balance, takenAt]
+      properties:
+        balance: { type: integer, format: int64, description: Rial. }
+        takenAt: { type: string, format: date-time }
+    ProviderBalanceSnapshotPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ProviderBalanceSnapshot' } }
+        nextCursor: { type: string, nullable: true }
+
+    # ------------------------------------------------------------ wallet
+    Wallet:
+      type: object
+      required: [tenantId, available, held, currency]
+      properties:
+        tenantId: { type: string, format: uuid }
+        available: { type: integer, format: int64, description: Rial; never negative. }
+        held: { type: integer, format: int64, description: Rial reserved by open holds. }
+        currency: { type: string, enum: [IRR] }
+    LedgerEntry:
+      type: object
+      required: [id, transactionId, account, amount, kind, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        transactionId: { type: string, format: uuid }
+        account: { type: string, enum: [available, held] }
+        amount: { type: integer, format: int64, description: 'Rial; positive credit, negative debit.' }
+        kind: { type: string, enum: [topup, adjustment, hold, capture, release, refund] }
+        ref: { type: string, nullable: true, description: 'Idempotency ref, e.g. topup:<id>, message_request:<id>.' }
+        memo: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    LedgerEntryPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/LedgerEntry' } }
+        nextCursor: { type: string, nullable: true }
+    HoldStatus:
+      type: string
+      description: open = funds reserved; closed = fully captured/released or ReleaseRemaining called.
+      enum: [open, closed]
+    Hold:
+      type: object
+      required: [id, tenantId, ref, amount, captured, released, remaining, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        ref: { type: string, description: 'Owner reference, e.g. message_request:<id>.' }
+        amount: { type: integer, format: int64, description: Rial reserved. }
+        captured: { type: integer, format: int64, description: Rial charged so far (gross). }
+        released: { type: integer, format: int64, description: Rial returned so far. }
+        remaining: { type: integer, format: int64, description: amount − captured − released. }
+        status: { $ref: '#/components/schemas/HoldStatus' }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+        closedAt: { type: string, format: date-time, nullable: true }
+    HoldPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Hold' } }
+        nextCursor: { type: string, nullable: true }
+
+    TopupMethod:
+      type: string
+      enum: [bank_transfer, pos, cash, other]
+    Topup:
+      type: object
+      required: [id, tenantId, amount, method, status, hasReceipt, createdBy, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        amount: { type: integer, format: int64, description: Rial. }
+        method: { $ref: '#/components/schemas/TopupMethod' }
+        reference: { type: string, nullable: true, description: Bank tracking number. }
+        hasReceipt: { type: boolean, description: A receipt file is attached (downloadTopupReceipt). }
+        note: { type: string, nullable: true }
+        status: { $ref: '#/components/schemas/ApprovalStatus' }
+        createdBy: { type: string, format: uuid }
+        decidedBy: { type: string, format: uuid, nullable: true }
+        decidedAt: { type: string, format: date-time, nullable: true }
+        decisionNote: { type: string, nullable: true }
+        ledgerTransactionId: { type: string, format: uuid, nullable: true, description: Set when approved. }
+        createdAt: { type: string, format: date-time }
+    TopupCreate:
+      type: object
+      required: [tenantId, amount, method]
+      properties:
+        tenantId: { type: string, format: uuid }
+        amount: { type: integer, format: int64, minimum: 1, maximum: 1000000000000, description: Rial. }
+        method: { $ref: '#/components/schemas/TopupMethod' }
+        reference: { type: string, maxLength: 64, description: Required for bank_transfer and pos. }
+        receiptFileId: { type: string, format: uuid, description: From uploadTopupReceipt. }
+        note: { type: string, maxLength: 1000 }
+    TopupPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Topup' } }
+        nextCursor: { type: string, nullable: true }
+
+    Adjustment:
+      type: object
+      required: [id, tenantId, amount, reason, status, createdBy, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        amount: { type: integer, format: int64, description: 'Rial; positive = credit, negative = debit.' }
+        reason: { type: string }
+        status: { $ref: '#/components/schemas/ApprovalStatus' }
+        createdBy: { type: string, format: uuid }
+        decidedBy: { type: string, format: uuid, nullable: true }
+        decidedAt: { type: string, format: date-time, nullable: true }
+        decisionNote: { type: string, nullable: true }
+        ledgerTransactionId: { type: string, format: uuid, nullable: true, description: Set when approved. }
+        createdAt: { type: string, format: date-time }
+    AdjustmentCreate:
+      type: object
+      required: [tenantId, amount, reason]
+      properties:
+        tenantId: { type: string, format: uuid }
+        amount: { type: integer, format: int64, minimum: -1000000000000, maximum: 1000000000000, description: Rial; non-zero; negative = debit. }
+        reason: { type: string, minLength: 5, maxLength: 1000 }
+    AdjustmentPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Adjustment' } }
+        nextCursor: { type: string, nullable: true }
+
+    # ------------------------------------------------------- price lists
+    PriceChannel:
+      type: string
+      description: billing.Channel.
+      enum: [sms, otp, voice_tts, voice_file, voice_otp, smart]
+    PriceOperator:
+      type: string
+      enum: [any, mci, irancell, rightel, mvno]
+    PriceEncoding:
+      type: string
+      enum: [any, gsm7, ucs2]
+    PriceLineClass:
+      type: string
+      enum: [any, advertising, service, otp]
+    PriceItem:
+      type: object
+      description: One price row. `any` is a wildcard; the most specific matching row wins.
+      required: [channel, operator, encoding, lineClass, unitNet]
+      properties:
+        channel: { $ref: '#/components/schemas/PriceChannel' }
+        operator: { $ref: '#/components/schemas/PriceOperator' }
+        encoding: { $ref: '#/components/schemas/PriceEncoding' }
+        lineClass: { $ref: '#/components/schemas/PriceLineClass' }
+        unitNet: { type: integer, format: int64, minimum: 0, description: Rial per part (per call for voice) excluding VAT and levy. }
+    PriceListVersion:
+      type: object
+      required: [id, priceListId, version, effectiveFrom, items, createdBy, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        priceListId: { type: string, format: uuid }
+        version: { type: integer, minimum: 1, description: Increases by one per new version of the list. }
+        effectiveFrom: { type: string, format: date-time }
+        items: { type: array, items: { $ref: '#/components/schemas/PriceItem' } }
+        note: { type: string, nullable: true }
+        createdBy: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+    PriceListVersionCreate:
+      type: object
+      required: [items]
+      properties:
+        effectiveFrom: { type: string, format: date-time, description: Default now; not in the past. }
+        items: { type: array, minItems: 1, items: { $ref: '#/components/schemas/PriceItem' } }
+        note: { type: string, maxLength: 1000 }
+    PriceListVersionPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/PriceListVersion' } }
+        nextCursor: { type: string, nullable: true }
+    PriceListSummary:
+      type: object
+      required: [id, name, isDefault, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        isDefault: { type: boolean }
+        effectiveVersion: { type: integer, nullable: true, description: Version in effect now; null if the first version is still scheduled. }
+        nextEffectiveFrom: { type: string, format: date-time, nullable: true, description: When the next scheduled version starts. }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    PriceList:
+      type: object
+      required: [id, name, isDefault, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        isDefault: { type: boolean }
+        effective: { $ref: '#/components/schemas/PriceListVersion' }
+        next: { $ref: '#/components/schemas/PriceListVersion' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+      description: |
+        `effective` = version in effect at `at` (absent if none yet); `next` =
+        the earliest version starting after `at` (absent if none scheduled).
+    PriceListCreate:
+      type: object
+      required: [name, items]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        isDefault: { type: boolean, default: false }
+        effectiveFrom: { type: string, format: date-time, description: Of version 1; default now. }
+        items: { type: array, minItems: 1, items: { $ref: '#/components/schemas/PriceItem' } }
+    PriceListUpdate:
+      type: object
+      description: PATCH body (absent = unchanged).
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        isDefault: { type: boolean }
+    PriceListPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/PriceListSummary' } }
+        nextCursor: { type: string, nullable: true }
+
+    TaxRate:
+      type: object
+      required: [id, effectiveFrom, vatBasisPoints, levyPerPart, current, createdBy, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        effectiveFrom: { type: string, format: date-time }
+        vatBasisPoints: { type: integer, minimum: 0, maximum: 10000, description: e.g. 1000 = 10%. }
+        levyPerPart: { type: integer, format: int64, minimum: 0, description: 'Rial per SMS part, e.g. 40.' }
+        current: { type: boolean, description: This rate is in effect now. }
+        note: { type: string, nullable: true }
+        createdBy: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+    TaxRateCreate:
+      type: object
+      required: [vatBasisPoints, levyPerPart]
+      properties:
+        effectiveFrom: { type: string, format: date-time, description: Default now; not in the past. }
+        vatBasisPoints: { type: integer, minimum: 0, maximum: 10000 }
+        levyPerPart: { type: integer, format: int64, minimum: 0 }
+        note: { type: string, maxLength: 1000 }
+    TaxRatePage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/TaxRate' } }
+        nextCursor: { type: string, nullable: true }
+
+    ProviderCostItem:
+      type: object
+      description: Our purchase cost for one row. `any` is a wildcard; the most specific matching row wins.
+      required: [channel, operator, encoding, lineClass, unitCost]
+      properties:
+        channel: { $ref: '#/components/schemas/PriceChannel' }
+        operator: { $ref: '#/components/schemas/PriceOperator' }
+        encoding: { $ref: '#/components/schemas/PriceEncoding' }
+        lineClass: { $ref: '#/components/schemas/PriceLineClass' }
+        unitCost: { type: integer, format: int64, minimum: 0, description: Rial per part (per call for voice) excluding VAT and levy. }
+    ProviderCostVersion:
+      type: object
+      required: [id, providerAccountId, version, effectiveFrom, items, createdBy, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        providerAccountId: { type: string, format: uuid }
+        version: { type: integer, minimum: 1 }
+        effectiveFrom: { type: string, format: date-time }
+        items: { type: array, items: { $ref: '#/components/schemas/ProviderCostItem' } }
+        note: { type: string, nullable: true }
+        createdBy: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+    ProviderCostVersionCreate:
+      type: object
+      required: [items]
+      properties:
+        effectiveFrom: { type: string, format: date-time, description: Default now; not in the past. }
+        items: { type: array, minItems: 1, items: { $ref: '#/components/schemas/ProviderCostItem' } }
+        note: { type: string, maxLength: 1000 }
+    ProviderCostVersionPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ProviderCostVersion' } }
+        nextCursor: { type: string, nullable: true }
+
+    # --------------------------------------------------------- templates
+    TemplateKind:
+      type: string
+      enum: [otp, text]
+    TemplateStatus:
+      type: string
+      enum: [pending, approved, rejected]
+    TemplateProviderRef:
+      type: object
+      required: [providerAccountId, externalId, updatedAt]
+      properties:
+        providerAccountId: { type: string, format: uuid }
+        externalId: { type: string, description: e.g. PishgamRayan otpId. }
+        updatedAt: { type: string, format: date-time }
+    Template:
+      type: object
+      required: [id, tenantId, kind, body, paramCount, status, providerRefs, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/TemplateKind' }
+        title: { type: string, nullable: true }
+        body: { type: string, description: 'Positional placeholders {0}, {1}, …' }
+        paramCount: { type: integer }
+        status: { $ref: '#/components/schemas/TemplateStatus' }
+        rejectReason: { type: string, nullable: true }
+        reviewedBy: { type: string, format: uuid, nullable: true }
+        reviewedAt: { type: string, format: date-time, nullable: true }
+        providerRefs: { type: array, items: { $ref: '#/components/schemas/TemplateProviderRef' } }
+        createdAt: { type: string, format: date-time }
+    TemplateCreate:
+      type: object
+      required: [tenantId, kind, body]
+      properties:
+        tenantId: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/TemplateKind' }
+        title: { type: string, maxLength: 200 }
+        body: { type: string, minLength: 1, maxLength: 1000 }
+    TemplateProviderRefUpdate:
+      type: object
+      required: [externalId]
+      properties:
+        externalId: { type: string, minLength: 1, maxLength: 100 }
+    TemplatePage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Template' } }
+        nextCursor: { type: string, nullable: true }
+
+    # ------------------------------------------------------------- audit
+    AuditLog:
+      type: object
+      required: [id, actorType, action, entityType, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        actorType: { type: string, enum: [admin, system, api_key] }
+        actorId: { type: string, nullable: true }
+        actorName: { type: string, nullable: true }
+        action: { type: string, example: tenant.update }
+        entityType: { type: string }
+        entityId: { type: string, nullable: true }
+        before: { type: object, nullable: true, additionalProperties: true, description: Secrets redacted. }
+        after: { type: object, nullable: true, additionalProperties: true, description: Secrets redacted. }
+        ip: { type: string, nullable: true }
+        requestId: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    AuditLogPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AuditLog' } }
+        nextCursor: { type: string, nullable: true }
+
+    # ---------------------------------------------------------- settings
+    AdvertisingWindow:
+      type: object
+      description: |
+        Daily window (Asia/Tehran) when advertising-class lines may send
+        (settings.Window): minutes after local midnight, half-open
+        [start, end). start < end = same day (480–1320 = 08:00–22:00);
+        start > end = wraps past midnight; start = end = never open;
+        0–1440 = all day.
+      required: [start, end]
+      properties:
+        start: { type: integer, minimum: 0, maximum: 1439, example: 480 }
+        end: { type: integer, minimum: 0, maximum: 1440, example: 1320 }
+    Settings:
+      type: object
+      description: settings.Settings. PUT replaces all fields.
+      required: [advertisingWindow, defaultDailyMessageLimit, defaultMaxTps, blockLinksOnAdvertising, alertMobiles]
+      properties:
+        advertisingWindow: { $ref: '#/components/schemas/AdvertisingWindow' }
+        defaultDailyMessageLimit: { type: integer, format: int64, minimum: 1, description: Messages per Tehran day for tenants without an override. }
+        defaultMaxTps: { type: integer, minimum: 1, description: Messages per second for tenants without an override. }
+        blockLinksOnAdvertising: { type: boolean, description: Reject advertising-class messages containing a URL. }
+        alertMobiles:
+          type: array
+          description: |
+            Team mobiles (canonical 989XXXXXXXXX) that receive operational
+            alerts; also the only allowed recipients of provider test sends.
+          items: { type: string }

@@ -1,0 +1,9 @@
+# Stale Asia/Tehran rules as shipped by tzdata releases before 2022b
+# (simplified): Iran observes DST every year, so summer is +04:30.
+# Compile with: zic -d <tmpdir> tehran_stale.zi
+# and copy <tmpdir>/Asia/Tehran to tehran_stale.tzif.
+Rule	Iran	2008	max	-	Mar	21	24:00	1:00	-
+Rule	Iran	2008	max	-	Sep	21	24:00	0	-
+Zone	Asia/Tehran	3:25:44	-	LMT	1916
+			3:25:44	-	TMT	1935 Jun 13
+			3:30	Iran	+0330/+0430
