@@ -193,6 +193,13 @@ func (s *PGStore) ReportedStatus(ctx context.Context, accountID, messageID strin
 func (s *PGStore) AddMOPart(ctx context.Context, accountID string, p MOPart) ([]MOPart, bool, error) {
 	var parts []MOPart
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		// Parts of one message arrive concurrently: serialize them so the
+		// last one sees every other part committed (READ COMMITTED would
+		// let each miss the others and none complete the message).
+		key := fmt.Sprintf("smpp-mo|%s|%s|%s|%d|%d", accountID, p.Line, p.Source, p.Ref, p.Total)
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key); err != nil {
+			return fmt.Errorf("smpp: lock mo message: %w", err)
+		}
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO smpp_mo_parts (account_id, line, source, ref, total, seq_no, coding, data, received_at)
 			 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING`,
@@ -214,7 +221,7 @@ func (s *PGStore) AddMOPart(ctx context.Context, accountID string, p MOPart) ([]
 				rows.Close()
 				return err
 			}
-			q.Seq, q.Coding = int(seq), byte(coding)
+			q.Seq, q.Coding, q.ReceivedAt = int(seq), byte(coding), q.ReceivedAt.UTC()
 			parts = append(parts, q)
 		}
 		return rows.Err()
@@ -309,8 +316,9 @@ func (s *PGStore) ListBindStatus(ctx context.Context, accountID string) ([]BindS
 			return nil, err
 		}
 		r.Index = int(idx)
+		r.StateSince, r.UpdatedAt = r.StateSince.UTC(), r.UpdatedAt.UTC()
 		if lastErrAt != nil {
-			r.LastErrorAt = *lastErrAt
+			r.LastErrorAt = lastErrAt.UTC()
 		}
 		out = append(out, r)
 	}
@@ -335,6 +343,7 @@ func (s *PGStore) PendingRebinds(ctx context.Context) ([]RebindRequest, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (RebindRequest, error) {
 		var r RebindRequest
 		err := row.Scan(&r.AccountID, &r.RequestedAt, &r.RequestedBy)
+		r.RequestedAt = r.RequestedAt.UTC()
 		return r, err
 	})
 }

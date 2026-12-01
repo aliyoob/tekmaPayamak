@@ -2,6 +2,7 @@ package smpp
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -37,7 +38,20 @@ func newRateControl(tps int) *rateControl {
 }
 
 // wait blocks until the next submit_sm may be sent.
-func (r *rateControl) wait(ctx context.Context) error { return r.lim.Wait(ctx) }
+func (r *rateControl) wait(ctx context.Context) error { return ctxErr(ctx, r.lim.Wait(ctx)) }
+
+// ctxErr maps a limiter error to a context error: rate.Limiter.Wait fails
+// early ("would exceed context deadline") without wrapping one, and the
+// caller must still see "cancelled before sending".
+func ctxErr(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	if e := ctx.Err(); e != nil {
+		return e
+	}
+	return fmt.Errorf("%w: %v", context.DeadlineExceeded, err)
+}
 
 // waitUnlessPaused is wait for the first segment of a message: it gives up
 // (errPaused) when a throttle pause is in effect or starts meanwhile, so
@@ -65,7 +79,7 @@ func (r *rateControl) waitUnlessPaused(ctx context.Context, now time.Time) error
 		return errPaused
 	default:
 	}
-	return err
+	return ctxErr(ctx, err)
 }
 
 // paused returns how long new recipients must wait after a throttle (0 if

@@ -85,7 +85,9 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	// Local dev); read here until platform/config carries it.
 	metricsDone := make(chan error, 1)
 	if addr := os.Getenv("GATEWAY_METRICS_ADDR"); addr != "" && a.SMPP() != nil {
-		go func() { metricsDone <- serve.HTTP(ctx, log, "gateway-metrics", addr, a.SMPP().Handler(), 3*time.Second) }()
+		go func() {
+			metricsDone <- serve.HTTP(ctx, log, "gateway-metrics", addr, a.SMPP().Handler(), 3*time.Second)
+		}()
 	} else {
 		close(metricsDone)
 	}

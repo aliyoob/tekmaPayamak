@@ -12,15 +12,15 @@ import (
 // Error codes of the *providers.Error values this adapter returns. They are
 // stable (metrics, alerts, tests match on them).
 const (
-	CodeNotBound    = "smpp.not_bound"    // no bind can transmit; nothing was sent
-	CodeBindFailed  = "smpp.bind_failed"  // the SMSC refused our credentials; nothing was sent
-	CodeClosed      = "smpp.closed"       // the adapter is closing/closed; nothing was sent
-	CodeThrottled   = "smpp.throttled"    // ESME_RTHROTTLED / ESME_RMSGQFUL or our own backoff window
-	CodeCancelled   = "smpp.cancelled"    // the caller's context ended before the PDU was sent
-	CodeNoResponse  = "smpp.no_response"  // submit_sm sent, no submit_sm_resp in time (or the bind dropped)
-	CodePartial     = "smpp.partial"      // some segments accepted, others refused or unanswered
-	CodeEncoding    = "smpp.encoding"     // the body or an address cannot be encoded
-	CodeStatusParam = "smpp.status."      // prefix: "smpp.status.0x0000000B" for a submit_sm_resp error
+	CodeNotBound    = "smpp.not_bound"   // no bind can transmit; nothing was sent
+	CodeBindFailed  = "smpp.bind_failed" // the SMSC refused our credentials; nothing was sent
+	CodeClosed      = "smpp.closed"      // the adapter is closing/closed; nothing was sent
+	CodeThrottled   = "smpp.throttled"   // ESME_RTHROTTLED / ESME_RMSGQFUL or our own backoff window
+	CodeCancelled   = "smpp.cancelled"   // the caller's context ended before the PDU was sent
+	CodeNoResponse  = "smpp.no_response" // submit_sm sent, no submit_sm_resp in time (or the bind dropped)
+	CodePartial     = "smpp.partial"     // some segments accepted, others refused or unanswered
+	CodeEncoding    = "smpp.encoding"    // the body or an address cannot be encoded
+	CodeStatusParam = "smpp.status."     // prefix: "smpp.status.0x0000000B" for a submit_sm_resp error
 )
 
 // statusCode renders a command_status as an Error.Code / RawCode.

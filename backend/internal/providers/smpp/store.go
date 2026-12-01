@@ -79,27 +79,27 @@ func (p MOPart) key() moKey { return moKey{p.Line, p.Source, p.Ref, p.Total} }
 // BindStatus is the persisted runtime state of one bind (api/admin/smpp.yaml
 // SmppBind), written by the gateway and read by cmd/api.
 type BindStatus struct {
-	AccountID   string
-	Index       int
-	Role        string // trx | tx | rx
-	Instance    string // gateway process (host:pid)
-	State       string
-	StateSince  time.Time
-	LastError   string
-	LastErrorAt time.Time // zero if none
-	SMSCSystem  string    // system_id the SMSC returned in bind_resp
-	WindowSize  int
-	InFlight    int
-	Submitted   int64
-	Accepted    int64
-	Refused     int64
-	Throttled   int64
-	NoResponse  int64
-	Receipts    int64
-	MO          int64
-	Binds       int64
-	BindErrors  int64
-	UpdatedAt   time.Time
+	AccountID   string    `json:"accountId"`
+	Index       int       `json:"index"`
+	Role        string    `json:"role"`     // trx | tx | rx
+	Instance    string    `json:"instance"` // gateway process (host:pid)
+	State       string    `json:"state"`
+	StateSince  time.Time `json:"stateSince"`
+	LastError   string    `json:"lastError"`
+	LastErrorAt time.Time `json:"lastErrorAt"`  // zero if none
+	SMSCSystem  string    `json:"smscSystemId"` // system_id the SMSC returned in bind_resp
+	WindowSize  int       `json:"windowSize"`
+	InFlight    int       `json:"inFlight"`
+	Submitted   int64     `json:"submitted"`
+	Accepted    int64     `json:"accepted"`
+	Refused     int64     `json:"refused"`
+	Throttled   int64     `json:"throttled"`
+	NoResponse  int64     `json:"noResponse"`
+	Receipts    int64     `json:"receipts"`
+	MO          int64     `json:"mo"`
+	Binds       int64     `json:"binds"`
+	BindErrors  int64     `json:"bindErrors"`
+	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
 // RebindRequest asks the gateway to drop and re-open an account's binds.
@@ -155,11 +155,11 @@ type Store interface {
 // use.
 type MemStore struct {
 	mu      sync.Mutex
-	msgs    map[string]*memMsg             // account|message → message
-	bySMSC  map[string]string              // account|smscID → account|message
-	mo      map[string]map[moKey][]MOPart  // account → parts
-	binds   map[string]BindStatus          // account|role|index → row
-	rebinds map[string]RebindRequest       // account → request
+	msgs    map[string]*memMsg            // account|message → message
+	bySMSC  map[string]string             // account|smscID → account|message
+	mo      map[string]map[moKey][]MOPart // account → parts
+	binds   map[string]BindStatus         // account|role|index → row
+	rebinds map[string]RebindRequest      // account → request
 }
 
 type memMsg struct {

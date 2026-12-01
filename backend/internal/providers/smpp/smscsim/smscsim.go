@@ -61,6 +61,9 @@ type Config struct {
 	// SubmitStatus answers submit_sm to these destinations (dest_addr as
 	// received) with an error status instead of accepting them.
 	SubmitStatus map[string]data.CommandStatusType
+	// SubmitFunc, when set, decides every submit_sm first: a status other
+	// than ESME_ROK refuses it (tests: refuse one segment of a message).
+	SubmitFunc func(Submit) data.CommandStatusType
 	// DLRDelay (+ uniform jitter) delays each receipt; jitter alone
 	// reorders receipts.
 	DLRDelay, DLRJitter time.Duration
@@ -108,16 +111,37 @@ type Submit struct {
 // Text decodes the user data (GSM 03.38 unpacked or UCS-2).
 func (s Submit) Text() string { return decode(s.DataCoding, s.Data) }
 
+// Segment returns the concatenation position of the submit (UDH 8/16-bit
+// or SAR TLVs): seq and total, or 1, 1 for a single message.
+func (s Submit) Segment() (seq, total int) {
+	if len(s.UDH) >= 6 {
+		switch s.UDH[1] {
+		case 0x00:
+			return int(s.UDH[5]), int(s.UDH[4])
+		case 0x08:
+			if len(s.UDH) >= 7 {
+				return int(s.UDH[6]), int(s.UDH[5])
+			}
+		}
+	}
+	if sq, ok := s.TLVs[pdu.TagSarSegmentSeqnum]; ok && len(sq) == 1 {
+		if tot, ok := s.TLVs[pdu.TagSarTotalSegments]; ok && len(tot) == 1 {
+			return int(sq[0]), int(tot[0])
+		}
+	}
+	return 1, 1
+}
+
 // Stats are cumulative counters.
 type Stats struct {
-	Binds, BindRefused                     int64
-	Submits, Accepted, Throttled, Refused  int64
-	Unanswered                             int64
-	ReceiptsQueued, ReceiptsSent           int64
-	ReceiptsAcked, ReceiptsLost            int64
-	Redeliveries                           int64
-	MOQueued, MOAcked                      int64
-	EnquireLinks                           int64
+	Binds, BindRefused                    int64
+	Submits, Accepted, Throttled, Refused int64
+	Unanswered                            int64
+	ReceiptsQueued, ReceiptsSent          int64
+	ReceiptsAcked, ReceiptsLost           int64
+	Redeliveries                          int64
+	MOQueued, MOAcked                     int64
+	EnquireLinks                          int64
 }
 
 // Server is the simulator. Use New, then Start or Serve.
@@ -142,7 +166,7 @@ type Server struct {
 
 	nextID atomic.Uint64
 	stats  struct {
-		binds, bindRefused, submits, accepted, throttled, refused, unanswered atomic.Int64
+		binds, bindRefused, submits, accepted, throttled, refused, unanswered               atomic.Int64
 		rcptQueued, rcptSent, rcptAcked, rcptLost, redeliveries, moQueued, moAcked, enquire atomic.Int64
 	}
 }
@@ -713,7 +737,12 @@ func (c *conn) onSubmit(h pdu.Header, sm *pdu.SubmitSM, raw []byte) {
 	c.s.stats.submits.Add(1)
 	status := data.ESME_ROK
 	dest := sm.DestAddr.Address()
+	rec := decodeSubmit(sys, "", raw)
+	if cfg.SubmitFunc != nil {
+		status = cfg.SubmitFunc(rec)
+	}
 	switch {
+	case status != data.ESME_ROK:
 	case cfg.MaxTPS > 0 && !c.s.limiter(sys, cfg.MaxTPS).Allow():
 		status = data.ESME_RTHROTTLED
 	case cfg.ThrottleProb > 0 && rand.Float64() < cfg.ThrottleProb:
@@ -732,11 +761,10 @@ func (c *conn) onSubmit(h pdu.Header, sm *pdu.SubmitSM, raw []byte) {
 	resp := sm.GetResponse().(*pdu.SubmitSMResp)
 	resp.SequenceNumber = h.SequenceNumber
 	resp.CommandStatus = status
-	var rec Submit
 	if status == data.ESME_ROK {
 		id := strconv.FormatUint(c.s.nextID.Add(1), 16)
 		resp.MessageID = id
-		rec = decodeSubmit(sys, id, raw)
+		rec.MessageID = id
 		c.s.stats.accepted.Add(1)
 		c.s.mu.Lock()
 		if c.s.keep {
