@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"mime/multipart"
@@ -64,6 +65,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		Providers: reg,
 	}
 	a.FakeProviders = fake.Register(reg)
+	registerStubKinds(reg)
 	a.ProviderManager = providers.NewManager(reg, providers.FactoryDeps{Log: log, Clock: clk}, false)
 	srv, err := NewServer(a)
 	if err != nil {
@@ -245,3 +247,49 @@ func (e *testEnv) loginAndSetPassword(id, email, temp string) *adminUser {
 
 // pathEsc escapes a path segment.
 func pathEsc(s string) string { return url.PathEscape(s) }
+
+// stubAdapter stands in for the PishgamRayan and SMPP adapters, which other
+// sessions own: it only lets core's config handling and placement rules be
+// tested.
+type stubAdapter struct{ kind providers.Kind }
+
+func (a stubAdapter) Kind() providers.Kind { return a.kind }
+
+// registerStubKinds registers pishgamrayan_ws (any process, checks
+// baseUrl/timeoutSeconds keys) and smpp (gateway only).
+func registerStubKinds(reg *providers.Registry) {
+	type pishgamCfg struct {
+		BaseURL        string `json:"baseUrl,omitempty"`
+		TimeoutSeconds int    `json:"timeoutSeconds,omitempty"`
+	}
+	type smppCfg struct {
+		Host       string `json:"host"`
+		Port       int    `json:"port,omitempty"`
+		SystemID   string `json:"systemId"`
+		SystemType string `json:"systemType,omitempty"`
+		BindType   string `json:"bindType,omitempty"`
+		Binds      int    `json:"binds,omitempty"`
+	}
+	pcheck := func(raw json.RawMessage) error {
+		var c pishgamCfg
+		if err := providers.DecodeConfig(raw, providers.KindPishgamWS, &c); err != nil {
+			return err
+		}
+		if c.TimeoutSeconds < 0 || c.TimeoutSeconds > 60 {
+			return errors.New("timeoutSeconds must be 1..60")
+		}
+		return nil
+	}
+	reg.Register(providers.KindPishgamWS, providers.PlacementAnyProcess,
+		func(acc providers.Account, _ providers.FactoryDeps) (providers.Adapter, error) {
+			return stubAdapter{kind: providers.KindPishgamWS}, pcheck(acc.Config)
+		}, providers.WithConfigCheck(pcheck))
+	scheck := func(raw json.RawMessage) error {
+		var c smppCfg
+		return providers.DecodeConfig(raw, providers.KindSMPP, &c)
+	}
+	reg.Register(providers.KindSMPP, providers.PlacementGateway,
+		func(providers.Account, providers.FactoryDeps) (providers.Adapter, error) {
+			return stubAdapter{kind: providers.KindSMPP}, nil
+		}, providers.WithConfigCheck(scheck))
+}

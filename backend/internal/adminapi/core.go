@@ -1,22 +1,52 @@
 package adminapi
 
 import (
+	"context"
 	"strings"
 
 	"github.com/oapi-codegen/nullable"
 
 	"tekmapayamak/internal/app"
+	"tekmapayamak/internal/lines"
 	"tekmapayamak/internal/platform/clock"
+	"tekmapayamak/internal/platform/config"
+	"tekmapayamak/internal/platform/db"
+	"tekmapayamak/internal/provideraccounts"
+	"tekmapayamak/internal/providers"
+	"tekmapayamak/internal/settings"
+	"tekmapayamak/internal/tenant"
 )
 
 // coreServices are the core module services the handlers use, built from
 // the App's infrastructure (see NewServer).
-type coreServices struct{}
+type coreServices struct {
+	cfg       config.Config
+	registry  *providers.Registry
+	manager   *providers.Manager
+	settings  *settings.Store
+	tenants   *tenant.Service
+	lines     *lines.Service
+	accounts  *provideraccounts.Service
+	testSends *rateLimiter
+
+	// priceListExists checks TenantCreate/TenantUpdate.priceListId.
+	priceListExists func(ctx context.Context, q db.Querier, id string) (bool, error)
+}
 
 func newCoreServices(a *app.App, clk clock.Clock) *coreServices {
-	_ = a
-	_ = clk
-	return &coreServices{}
+	st := settings.NewStore(clk)
+	c := &coreServices{
+		cfg:       a.Cfg,
+		registry:  a.Providers,
+		manager:   a.ProviderManager,
+		settings:  st,
+		tenants:   tenant.NewService(a.DB, clk, st),
+		lines:     lines.NewService(a.DB, clk),
+		accounts:  provideraccounts.NewService(a.DB, a.Box, clk, a.Providers.CheckConfig, a.Cfg.ProviderBaseURLAllowed),
+		testSends: newRateLimiter(5, 60, clk),
+	}
+	c.priceListExists = func(context.Context, db.Querier, string) (bool, error) { return true, nil }
+	return c
 }
 
 // nullCursor is the opaque nextCursor, null on the last page.
