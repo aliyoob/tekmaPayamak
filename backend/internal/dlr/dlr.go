@@ -182,8 +182,14 @@ type pushWorker struct {
 }
 
 func (w *pushWorker) Work(ctx context.Context, job *river.Job[PushArgs]) error {
-	return db.WithTx(ctx, w.s.DB, func(tx pgx.Tx) error {
-		_, _, err := w.s.Messages.ApplyProviderStatus(ctx, tx, job.Args.AccountID, job.Args.Update, "dlr.push")
+	return w.s.ApplyPush(ctx, job.Args)
+}
+
+// ApplyPush applies one pushed status update (the dlr.push job). A report
+// for a message that is not SUBMITTED yet is snoozed and retried.
+func (s *Service) ApplyPush(ctx context.Context, a PushArgs) error {
+	return db.WithTx(ctx, s.DB, func(tx pgx.Tx) error {
+		_, _, err := s.Messages.ApplyProviderStatus(ctx, tx, a.AccountID, a.Update, "dlr.push")
 		if errors.Is(err, messaging.ErrTooEarly) {
 			return river.JobSnooze(5 * time.Second)
 		}
