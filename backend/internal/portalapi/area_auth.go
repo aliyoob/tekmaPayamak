@@ -1,248 +1,287 @@
 package portalapi
 
-// Generated stubs: the area owner replaces this file with real handlers.
+// The auth area: the auth, account, team, notifications and developers
+// operations (identity agent). Handlers live in auth_*.go; this file holds
+// the area, its constructor, error mapping and the Me view.
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/oapi-codegen/nullable"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"tekmapayamak/internal/app"
 	"tekmapayamak/internal/customers"
+	"tekmapayamak/internal/notify"
+	"tekmapayamak/internal/platform/config"
+	"tekmapayamak/internal/platform/httpx"
 	"tekmapayamak/internal/portalapi/portalgen"
+	"tekmapayamak/internal/tenant"
+	"tekmapayamak/internal/webhooks"
 )
 
 // authArea holds the services of the auth, account, team, notifications
 // and developers operations.
-type authArea struct{}
+type authArea struct {
+	users   *customers.Service
+	notify  *notify.Service
+	otp     notify.OTP
+	tenants *tenant.Service
+	apiLogs *tenant.APILogStore
+	// hooks is messaging's webhooks service (nil when messaging is not
+	// wired: the webhook operations then answer 503).
+	hooks *webhooks.Service
+}
 
-// newAuthArea builds the area and sets s.sessions.
+// newAuthArea builds the area from the identity services wired in
+// wire_customers.go, sets s.sessions and, in dev/test, mounts the dev
+// outbox (GET /portal/v1/_dev/outbox).
 func newAuthArea(s *Server, a *app.App) (*authArea, error) {
-	_ = a
-	s.sessions = stubSessions{}
-	return &authArea{}, nil
+	cs := a.Customers()
+	if cs == nil || cs.Users == nil || cs.Notify == nil || cs.Tenants == nil {
+		return nil, errors.New("portalapi: identity services are not wired (wireCustomers)")
+	}
+	area := &authArea{users: cs.Users, notify: cs.Notify, otp: cs.OTP, tenants: cs.Tenants, apiLogs: cs.APILogStore}
+	if ms := a.Messaging(); ms != nil {
+		area.hooks = ms.Webhooks
+	}
+	s.sessions = cs.Users
+	if a.Cfg.Env == config.EnvDev || a.Cfg.Env == config.EnvTest {
+		s.extraRoutes = append(s.extraRoutes, func(r chi.Router) { r.Get("/_dev/outbox", s.authDevOutbox) })
+	}
+	return area, nil
 }
 
-type stubSessions struct{}
+// ---------------------------------------------------------------- errors
 
-func (stubSessions) Authenticate(context.Context, string) (customers.Authenticated, error) {
-	return customers.Authenticated{}, customers.ErrSessionInvalid
+func authProblem(status int, code, title string) *httpx.Error {
+	return &httpx.Error{Status: status, Code: code, Title: title}
 }
 
-// ResendEmailVerification: POST /auth/email/resend — Send the email verification link again
-func (s *Server) ResendEmailVerification(_ context.Context, _ portalgen.ResendEmailVerificationRequestObject) (portalgen.ResendEmailVerificationResponseObject, error) {
-	return nil, errNotImplemented
+// authDetail is the part of a module error after its "pkg: sentinel: "
+// prefix (the human hint of a validation error), or "".
+func authDetail(err error) string {
+	msg := err.Error()
+	if i := strings.LastIndex(msg, ": "); i >= 0 && i+2 < len(msg) {
+		return msg[i+2:]
+	}
+	return ""
 }
 
-// VerifyEmail: POST /auth/email/verify — Confirm an email address with the token from the verification link
-func (s *Server) VerifyEmail(_ context.Context, _ portalgen.VerifyEmailRequestObject) (portalgen.VerifyEmailResponseObject, error) {
-	return nil, errNotImplemented
+// authErr maps customers, notify and tenant errors to problems with the
+// codes the spec documents; other errors pass through (500).
+func authErr(ctx context.Context, err error) error {
+	var crl *customers.RateLimitError
+	var nrl *notify.RateLimitError
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &crl):
+		return tooMany(ctx, "too_many_attempts", crl.RetryAfter)
+	case errors.As(err, &nrl):
+		return tooMany(ctx, "too_many_attempts", nrl.RetryAfter)
+	case errors.Is(err, customers.ErrNotFound), errors.Is(err, tenant.ErrNotFound), errors.Is(err, tenant.ErrAPIKeyNotFound),
+		errors.Is(err, webhooks.ErrNotFound):
+		return httpx.NotFound("resource")
+	case errors.Is(err, customers.ErrSessionInvalid):
+		return httpx.Unauthorized()
+	case errors.Is(err, customers.ErrInvalidCredentials):
+		return authProblem(http.StatusUnauthorized, "invalid_credentials", "Invalid mobile or password")
+	case errors.Is(err, customers.ErrChallengeExpired), errors.Is(err, notify.ErrChallengeExpired):
+		return authProblem(http.StatusUnauthorized, "challenge_expired", "The code expired; request a new one")
+	case errors.Is(err, customers.ErrInvalidCode), errors.Is(err, notify.ErrInvalidCode):
+		return authProblem(http.StatusUnauthorized, "invalid_code", "Wrong code")
+	case errors.Is(err, customers.ErrMobileRegistered):
+		return authProblem(http.StatusConflict, "mobile_registered", "This mobile already has an account; log in instead")
+	case errors.Is(err, customers.ErrWeakPassword):
+		e := authProblem(http.StatusUnprocessableEntity, "weak_password", "Password too weak")
+		e.Detail = authDetail(err)
+		return e
+	case errors.Is(err, customers.ErrInvalidMobile), errors.Is(err, notify.ErrInvalidMobile):
+		return authProblem(http.StatusUnprocessableEntity, "invalid_mobile", "Not an Iranian mobile number")
+	case errors.Is(err, customers.ErrInvalidInput), errors.Is(err, tenant.ErrInvalidInput), errors.Is(err, webhooks.ErrInvalidInput),
+		errors.Is(err, webhooks.ErrInvalidEvents):
+		e := httpx.Unprocessable("validation_failed", "Validation failed")
+		e.Detail = authDetail(err)
+		return e
+	case errors.Is(err, customers.ErrTOTPEnabled):
+		return httpx.Conflict("totp_enabled", "Two-step verification is already on")
+	case errors.Is(err, customers.ErrNoPendingTOTP):
+		return httpx.Conflict("no_pending_totp", "Start the setup first")
+	case errors.Is(err, customers.ErrTOTPNotEnabled):
+		return httpx.Conflict("totp_not_enabled", "Two-step verification is off")
+	case errors.Is(err, customers.ErrTokenExpired):
+		return authProblem(http.StatusGone, "token_expired", "The link expired or was used")
+	case errors.Is(err, customers.ErrNoEmail):
+		return httpx.Conflict("no_email", "No email address is set")
+	case errors.Is(err, customers.ErrEmailVerified):
+		return httpx.Conflict("email_verified", "The email is already verified")
+	case errors.Is(err, customers.ErrAlreadyMember):
+		return httpx.Conflict("already_member", "This mobile is already a member")
+	case errors.Is(err, customers.ErrAlreadyInvited):
+		return httpx.Conflict("already_invited", "This mobile already has a pending invitation")
+	case errors.Is(err, customers.ErrInvitationExpired):
+		return authProblem(http.StatusGone, "invitation_expired", "The invitation expired")
+	case errors.Is(err, customers.ErrOwnerImmutable):
+		return httpx.Conflict("owner_immutable", "The owner cannot be changed or removed")
+	case errors.Is(err, customers.ErrSelfChange):
+		return httpx.Conflict("self_change", "You cannot change your own role")
+	case errors.Is(err, tenant.ErrAPIKeyRevoked):
+		return httpx.Conflict("api_key_revoked", "The API key is revoked")
+	case errors.Is(err, webhooks.ErrInvalidURL):
+		e := authProblem(http.StatusUnprocessableEntity, "invalid_url", "Webhook URL not accepted")
+		e.Detail = authDetail(err)
+		return e
+	case errors.Is(err, webhooks.ErrEndpointDisabled):
+		return httpx.Conflict("endpoint_disabled", "The webhook endpoint is disabled")
+	case errors.Is(err, webhooks.ErrInvalidCursor), errors.Is(err, notify.ErrBadCursor), errors.Is(err, tenant.ErrBadCursor):
+		return badCursor()
+	}
+	return err
 }
 
-// AcceptInvitation: POST /auth/invitations/{invitationId}/accept — Join the account of an invitation sent to the user's mobile
-func (s *Server) AcceptInvitation(_ context.Context, _ portalgen.AcceptInvitationRequestObject) (portalgen.AcceptInvitationResponseObject, error) {
-	return nil, errNotImplemented
+// authSession is the session of a request that passed the gate (every
+// operation without `security: []`).
+func authSession(ctx context.Context) (*customers.Authenticated, error) {
+	if a := reqInfoFrom(ctx).auth; a != nil {
+		return a, nil
+	}
+	return nil, httpx.Unauthorized()
 }
 
-// DeclineInvitation: POST /auth/invitations/{invitationId}/decline — Decline an invitation sent to the user's mobile
-func (s *Server) DeclineInvitation(_ context.Context, _ portalgen.DeclineInvitationRequestObject) (portalgen.DeclineInvitationResponseObject, error) {
-	return nil, errNotImplemented
+// ---------------------------------------------------------------- views
+
+func authUUID(id string) openapi_types.UUID {
+	u, _ := uuid.Parse(id)
+	return u
 }
 
-// Login: POST /auth/login — Log in with mobile and password
-func (s *Server) Login(_ context.Context, _ portalgen.LoginRequestObject) (portalgen.LoginResponseObject, error) {
-	return nil, errNotImplemented
+func authNullStr(v string) nullable.Nullable[string] {
+	if v == "" {
+		return nullable.NewNullNullable[string]()
+	}
+	return nullable.NewNullableWithValue(v)
 }
 
-// LoginWithOtp: POST /auth/login/otp — Log in with a login code from /auth/otp
-func (s *Server) LoginWithOtp(_ context.Context, _ portalgen.LoginWithOtpRequestObject) (portalgen.LoginWithOtpResponseObject, error) {
-	return nil, errNotImplemented
+func authNullTime(t time.Time) nullable.Nullable[time.Time] {
+	if t.IsZero() {
+		return nullable.NewNullNullable[time.Time]()
+	}
+	return nullable.NewNullableWithValue(t.UTC())
 }
 
-// LoginWithTotp: POST /auth/login/totp — Complete a login with the authenticator code
-func (s *Server) LoginWithTotp(_ context.Context, _ portalgen.LoginWithTotpRequestObject) (portalgen.LoginWithTotpResponseObject, error) {
-	return nil, errNotImplemented
+func authNoCursor() nullable.Nullable[string] { return nullable.NewNullNullable[string]() }
+
+// authCursor wraps a module's next cursor ("" = last page).
+func authCursor(next string) nullable.Nullable[string] {
+	if c := encodeCursor(next); c != nil {
+		return nullable.NewNullableWithValue(*c)
+	}
+	return authNoCursor()
 }
 
-// Logout: POST /auth/logout — End the current session
-func (s *Server) Logout(_ context.Context, _ portalgen.LogoutRequestObject) (portalgen.LogoutResponseObject, error) {
-	return nil, errNotImplemented
+// account is the Account view of tenantID with its effective limits.
+func (s *Server) account(ctx context.Context, tenantID string) (portalgen.Account, error) {
+	rec, err := s.auth.tenants.GetRecord(ctx, s.pool, tenantID)
+	if err != nil {
+		return portalgen.Account{}, err
+	}
+	t, err := s.auth.tenants.Get(ctx, s.pool, tenantID)
+	if err != nil {
+		return portalgen.Account{}, err
+	}
+	return portalgen.Account{
+		Id: authUUID(rec.ID), Name: rec.Name, Type: portalgen.AccountType(rec.Type), Status: portalgen.AccountStatus(rec.Status),
+		KycStatus: portalgen.KycStatus(rec.KYCStatus), KycLevel: rec.KYCLevel, LegalName: authNullStr(rec.LegalName),
+		CanSend: t.CanSend(), DailyMessageLimit: t.DailyMessageLimit, MaxTps: t.MaxTPS, CreatedAt: rec.CreatedAt.UTC(),
+	}, nil
 }
 
-// GetMe: GET /auth/me — The current user, active account, role, permissions and CSRF token
-func (s *Server) GetMe(_ context.Context, _ portalgen.GetMeRequestObject) (portalgen.GetMeResponseObject, error) {
-	return nil, errNotImplemented
+func authPermissions(r customers.Role) []portalgen.Permission {
+	out := []portalgen.Permission{}
+	for _, p := range customers.RolePermissions[r] {
+		out = append(out, portalgen.Permission(p))
+	}
+	return out
 }
 
-// StartOtp: POST /auth/otp — Send a one-time code to a mobile
-func (s *Server) StartOtp(_ context.Context, _ portalgen.StartOtpRequestObject) (portalgen.StartOtpResponseObject, error) {
-	return nil, errNotImplemented
+// me builds the session view of userID acting in tenantID ("" = none) with
+// the session's CSRF token. The role is read from the membership.
+func (s *Server) me(ctx context.Context, userID, tenantID, csrf string) (portalgen.Me, error) {
+	u, err := s.auth.users.GetUser(ctx, s.pool, userID)
+	if err != nil {
+		return portalgen.Me{}, err
+	}
+	ms, err := s.auth.users.Memberships(ctx, s.pool, userID)
+	if err != nil {
+		return portalgen.Me{}, err
+	}
+	invs, err := s.auth.users.PendingInvitationsFor(ctx, s.pool, u.Mobile)
+	if err != nil {
+		return portalgen.Me{}, err
+	}
+	out := portalgen.Me{
+		User: portalgen.User{Id: authUUID(u.ID), Name: u.Name, Mobile: u.Mobile, Email: authNullStr(u.Email),
+			EmailVerified: u.EmailVerified, TotpEnabled: u.TOTPEnabled, CreatedAt: u.CreatedAt},
+		Account:     nullable.NewNullNullable[portalgen.Account](),
+		Accounts:    []portalgen.AccountMembership{},
+		Role:        nullable.NewNullNullable[portalgen.Role](),
+		Permissions: []portalgen.Permission{},
+		CsrfToken:   csrf,
+		Invitations: []portalgen.PendingInvitation{},
+	}
+	var role customers.Role
+	for _, m := range ms {
+		out.Accounts = append(out.Accounts, portalgen.AccountMembership{AccountId: authUUID(m.TenantID), Name: m.TenantName,
+			Role: portalgen.Role(m.Role), Type: portalgen.AccountType(m.TenantType), KycLevel: m.KYCLevel,
+			Status: portalgen.AccountStatus(m.Status)})
+		if m.TenantID == tenantID {
+			role = m.Role
+		}
+	}
+	if tenantID != "" && role != "" {
+		acc, err := s.account(ctx, tenantID)
+		if err != nil {
+			return portalgen.Me{}, err
+		}
+		out.Account = nullable.NewNullableWithValue(acc)
+		out.Role = nullable.NewNullableWithValue(portalgen.Role(role))
+		out.Permissions = authPermissions(role)
+	}
+	for _, inv := range invs {
+		out.Invitations = append(out.Invitations, portalgen.PendingInvitation{Id: authUUID(inv.ID), AccountName: inv.AccountName,
+			Role: portalgen.Role(inv.Role), InvitedBy: inv.InvitedBy, ExpiresAt: inv.ExpiresAt})
+	}
+	return out, nil
 }
 
-// ChangePassword: POST /auth/password — Change the password
-func (s *Server) ChangePassword(_ context.Context, _ portalgen.ChangePasswordRequestObject) (portalgen.ChangePasswordResponseObject, error) {
-	return nil, errNotImplemented
+// meOf is the Me of the request's session.
+func (s *Server) meOf(ctx context.Context) (portalgen.Me, error) {
+	a, err := authSession(ctx)
+	if err != nil {
+		return portalgen.Me{}, err
+	}
+	return s.me(ctx, a.Principal.UserID, a.Principal.TenantID, a.CSRFToken)
 }
 
-// ResetPassword: POST /auth/password/reset — Set a new password with a reset code
-func (s *Server) ResetPassword(_ context.Context, _ portalgen.ResetPasswordRequestObject) (portalgen.ResetPasswordResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// UpdateProfile: PATCH /auth/profile — Change the user's name or email
-func (s *Server) UpdateProfile(_ context.Context, _ portalgen.UpdateProfileRequestObject) (portalgen.UpdateProfileResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// ListSessions: GET /auth/sessions — The user's active sessions (devices)
-func (s *Server) ListSessions(_ context.Context, _ portalgen.ListSessionsRequestObject) (portalgen.ListSessionsResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// RevokeSession: DELETE /auth/sessions/{sessionId} — End one of the user's sessions
-func (s *Server) RevokeSession(_ context.Context, _ portalgen.RevokeSessionRequestObject) (portalgen.RevokeSessionResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// Signup: POST /auth/signup — Create the user and its customer account with a signup code
-func (s *Server) Signup(_ context.Context, _ portalgen.SignupRequestObject) (portalgen.SignupResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// SwitchAccount: POST /auth/switch-account — Make another account of the user the active one
-func (s *Server) SwitchAccount(_ context.Context, _ portalgen.SwitchAccountRequestObject) (portalgen.SwitchAccountResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// ConfirmTotp: POST /auth/totp/confirm — Turn on two-step verification with the first code
-func (s *Server) ConfirmTotp(_ context.Context, _ portalgen.ConfirmTotpRequestObject) (portalgen.ConfirmTotpResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// DisableTotp: POST /auth/totp/disable — Turn off two-step verification
-func (s *Server) DisableTotp(_ context.Context, _ portalgen.DisableTotpRequestObject) (portalgen.DisableTotpResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// SetupTotp: POST /auth/totp/setup — Start turning on two-step verification
-func (s *Server) SetupTotp(_ context.Context, _ portalgen.SetupTotpRequestObject) (portalgen.SetupTotpResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// GetAccount: GET /account — The active customer account
-func (s *Server) GetAccount(_ context.Context, _ portalgen.GetAccountRequestObject) (portalgen.GetAccountResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// UpdateAccount: PATCH /account — Rename the account
-func (s *Server) UpdateAccount(_ context.Context, _ portalgen.UpdateAccountRequestObject) (portalgen.UpdateAccountResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// ListActivity: GET /account/activity — Who did what in this account
-func (s *Server) ListActivity(_ context.Context, _ portalgen.ListActivityRequestObject) (portalgen.ListActivityResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// ListInvitations: GET /invitations — Pending invitations of the account
-func (s *Server) ListInvitations(_ context.Context, _ portalgen.ListInvitationsRequestObject) (portalgen.ListInvitationsResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// CreateInvitation: POST /invitations — Invite a mobile to the account
-func (s *Server) CreateInvitation(_ context.Context, _ portalgen.CreateInvitationRequestObject) (portalgen.CreateInvitationResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// RevokeInvitation: DELETE /invitations/{invitationId} — Revoke a pending invitation
-func (s *Server) RevokeInvitation(_ context.Context, _ portalgen.RevokeInvitationRequestObject) (portalgen.RevokeInvitationResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// ListMembers: GET /members — Members of the account
-func (s *Server) ListMembers(_ context.Context, _ portalgen.ListMembersRequestObject) (portalgen.ListMembersResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// RemoveMember: DELETE /members/{userId} — Remove a member
-func (s *Server) RemoveMember(_ context.Context, _ portalgen.RemoveMemberRequestObject) (portalgen.RemoveMemberResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// UpdateMember: PATCH /members/{userId} — Change a member's role
-func (s *Server) UpdateMember(_ context.Context, _ portalgen.UpdateMemberRequestObject) (portalgen.UpdateMemberResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// GetNotificationPreferences: GET /notification-preferences — Which events reach the user by SMS and email
-func (s *Server) GetNotificationPreferences(_ context.Context, _ portalgen.GetNotificationPreferencesRequestObject) (portalgen.GetNotificationPreferencesResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// UpdateNotificationPreferences: PUT /notification-preferences — Save the preferences
-func (s *Server) UpdateNotificationPreferences(_ context.Context, _ portalgen.UpdateNotificationPreferencesRequestObject) (portalgen.UpdateNotificationPreferencesResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// ListNotifications: GET /notifications — In-panel notifications of the user in the active account
-func (s *Server) ListNotifications(_ context.Context, _ portalgen.ListNotificationsRequestObject) (portalgen.ListNotificationsResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// MarkNotificationsRead: POST /notifications/read — Mark notifications read (`ids`, or all when omitted)
-func (s *Server) MarkNotificationsRead(_ context.Context, _ portalgen.MarkNotificationsReadRequestObject) (portalgen.MarkNotificationsReadResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// ListApiKeys: GET /api-keys — Public API keys
-func (s *Server) ListApiKeys(_ context.Context, _ portalgen.ListApiKeysRequestObject) (portalgen.ListApiKeysResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// CreateApiKey: POST /api-keys — Create a key; the secret is shown once
-func (s *Server) CreateApiKey(_ context.Context, _ portalgen.CreateApiKeyRequestObject) (portalgen.CreateApiKeyResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// RevokeApiKey: DELETE /api-keys/{apiKeyId} — Revoke a key (cannot be undone)
-func (s *Server) RevokeApiKey(_ context.Context, _ portalgen.RevokeApiKeyRequestObject) (portalgen.RevokeApiKeyResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// UpdateApiKey: PATCH /api-keys/{apiKeyId} — Rename a key or change its scopes and IP allowlist
-func (s *Server) UpdateApiKey(_ context.Context, _ portalgen.UpdateApiKeyRequestObject) (portalgen.UpdateApiKeyResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// ListApiLogs: GET /api-logs — Public API calls made with the account's keys (last 30 days)
-func (s *Server) ListApiLogs(_ context.Context, _ portalgen.ListApiLogsRequestObject) (portalgen.ListApiLogsResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// ReplayWebhookDelivery: POST /webhook-deliveries/{deliveryId}/replay — Send a delivery again
-func (s *Server) ReplayWebhookDelivery(_ context.Context, _ portalgen.ReplayWebhookDeliveryRequestObject) (portalgen.ReplayWebhookDeliveryResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// ListWebhooks: GET /webhooks — Webhook endpoints
-func (s *Server) ListWebhooks(_ context.Context, _ portalgen.ListWebhooksRequestObject) (portalgen.ListWebhooksResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// CreateWebhook: POST /webhooks — Add an endpoint; the signing secret is shown once
-func (s *Server) CreateWebhook(_ context.Context, _ portalgen.CreateWebhookRequestObject) (portalgen.CreateWebhookResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// DeleteWebhook: DELETE /webhooks/{webhookId} — Delete an endpoint
-func (s *Server) DeleteWebhook(_ context.Context, _ portalgen.DeleteWebhookRequestObject) (portalgen.DeleteWebhookResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// UpdateWebhook: PATCH /webhooks/{webhookId} — Change an endpoint's URL, events or enabled state
-func (s *Server) UpdateWebhook(_ context.Context, _ portalgen.UpdateWebhookRequestObject) (portalgen.UpdateWebhookResponseObject, error) {
-	return nil, errNotImplemented
-}
-
-// ListWebhookDeliveries: GET /webhooks/{webhookId}/deliveries — Delivery log of an endpoint
-func (s *Server) ListWebhookDeliveries(_ context.Context, _ portalgen.ListWebhookDeliveriesRequestObject) (portalgen.ListWebhookDeliveriesResponseObject, error) {
-	return nil, errNotImplemented
+// startSession sets the cookie of a session that just opened (a
+// remember session's cookie lasts until its idle expiry, otherwise it is a
+// browser-session cookie) and returns its Me.
+func (s *Server) startSession(ctx context.Context, sess customers.Session) (portalgen.Me, error) {
+	var expires time.Time
+	if sess.Remember {
+		expires = sess.IdleExpiresAt
+	}
+	me, err := s.me(ctx, sess.UserID, sess.TenantID, sess.CSRFToken)
+	if err != nil {
+		return portalgen.Me{}, err
+	}
+	s.setSessionCookie(ctx, sess.Token, expires)
+	return me, nil
 }
