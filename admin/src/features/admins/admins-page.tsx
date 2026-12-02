@@ -3,7 +3,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { keepPreviousData, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
-import { KeyRoundIcon, LockOpenIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, SearchIcon, SmartphoneIcon } from 'lucide-react';
+import { KeyRoundIcon, LockOpenIcon, MoreHorizontalIcon, PencilIcon, PlusIcon, SearchIcon, ShieldCheckIcon, ShieldOffIcon } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
@@ -194,6 +194,19 @@ function AdminForm({ admin, onCreated, onDone }: { admin?: Admin; onCreated: (pa
 
 type Confirm = { kind: 'totp' | 'password' | 'unlock'; admin: Admin } | null;
 
+/** Admin.totpEnrolled: two-step verification is optional, so "off" is not a warning. */
+function TotpState({ on }: { on: boolean }) {
+  return on ? (
+    <span className="flex items-center gap-1 text-xs text-success">
+      <ShieldCheckIcon className="size-3.5" aria-hidden /> تأیید دومرحله‌ای: روشن
+    </span>
+  ) : (
+    <span className="flex items-center gap-1 text-xs text-muted-foreground">
+      <ShieldOffIcon className="size-3.5" aria-hidden /> تأیید دومرحله‌ای: خاموش
+    </span>
+  );
+}
+
 export function AdminsPage() {
   const { me, can } = useCan();
   const queryClient = useQueryClient();
@@ -244,7 +257,7 @@ export function AdminsPage() {
       cell: ({ row: { original: a } }) => (
         <div className="flex flex-col gap-1">
           <StatusBadge tone={adminStatusTone[a.status]}>{adminStatusLabel[a.status]}</StatusBadge>
-          {!a.totpEnrolled && <span className="text-xs text-warning">TOTP فعال نشده</span>}
+          <TotpState on={a.totpEnrolled} />
           {a.mustChangePassword && <span className="text-xs text-muted-foreground">رمز موقت</span>}
         </div>
       ),
@@ -287,8 +300,8 @@ export function AdminsPage() {
               <DropdownMenuItem disabled={self} onSelect={() => setConfirm({ kind: 'password', admin: a })}>
                 <KeyRoundIcon /> صدور رمز موقت
               </DropdownMenuItem>
-              <DropdownMenuItem disabled={self} variant="destructive" onSelect={() => setConfirm({ kind: 'totp', admin: a })}>
-                <SmartphoneIcon /> بازنشانی TOTP
+              <DropdownMenuItem disabled={self || !a.totpEnrolled} variant="destructive" onSelect={() => setConfirm({ kind: 'totp', admin: a })}>
+                <ShieldOffIcon /> خاموش کردن تأیید دومرحله‌ای
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -299,7 +312,11 @@ export function AdminsPage() {
   ];
 
   const confirmCopy = {
-    totp: { title: 'بازنشانی تأیید دومرحله‌ای', body: 'ادمین در ورود بعدی باید TOTP را دوباره فعال کند و همه نشست‌هایش بسته می‌شود.', label: 'بازنشانی TOTP' },
+    totp: {
+      title: 'خاموش کردن تأیید دومرحله‌ای',
+      body: 'برای وقتی که ادمین گوشی یا برنامه احراز هویت خود را گم کرده است. تأیید دومرحله‌ای او خاموش و همه نشست‌هایش بسته می‌شود؛ از این پس فقط با رمز عبور وارد می‌شود و می‌تواند در «حساب من» دوباره آن را روشن کند. اگر تأیید دومرحله‌ای در تنظیمات سامانه اجباری باشد، در ورود بعدی باید دوباره راه‌اندازی‌اش کند.',
+      label: 'خاموش کردن',
+    },
     password: {
       title: 'صدور رمز موقت',
       body: 'رمز فعلی از کار می‌افتد و نشست‌های ادمین بسته می‌شود. طبق قاعده چهارچشم، این ادمین دیگر نمی‌تواند درخواست‌های مالی شما را تأیید کند.',
@@ -312,7 +329,7 @@ export function AdminsPage() {
     <RequirePermission permission="admins.read">
       <PageHeader
         title="ادمین‌ها"
-        description="کاربران پنل مدیریت؛ ورود با رمز و تأیید دومرحله‌ای اجباری."
+        description="کاربران پنل مدیریت؛ ورود با رمز عبور و برای ادمین‌هایی که تأیید دومرحله‌ای را روشن کرده‌اند، کد برنامه احراز هویت."
         actions={
           <Can permission="admins.manage">
             <Button onClick={() => setDialog({})}>
@@ -355,7 +372,7 @@ export function AdminsPage() {
             <DialogDescription>
               {dialog?.admin
                 ? 'تغییر نقش‌ها یا غیرفعال کردن، نشست‌های ادمین را می‌بندد.'
-                : 'رمز موقت یک بار نمایش داده می‌شود؛ ادمین در نخستین ورود TOTP را فعال و رمز را عوض می‌کند.'}
+                : 'رمز موقت یک بار نمایش داده می‌شود؛ ادمین در نخستین ورود رمز را عوض می‌کند (و اگر تأیید دومرحله‌ای در تنظیمات اجباری باشد، آن را هم راه‌اندازی می‌کند).'}
             </DialogDescription>
           </DialogHeader>
           {dialog && (
@@ -404,7 +421,8 @@ export function AdminsPage() {
             void queryClient.invalidateQueries({ queryKey: getListAdminsQueryKey() });
             setConfirm(null);
           };
-          if (confirm.kind === 'totp') resetTotp.mutate({ adminId: a.id }, { onSuccess: () => (toast.success('TOTP بازنشانی شد.'), done()) });
+          if (confirm.kind === 'totp')
+            resetTotp.mutate({ adminId: a.id }, { onSuccess: () => (toast.success(`تأیید دومرحله‌ای ${a.name} خاموش شد.`), done()) });
           else if (confirm.kind === 'unlock')
             unlock.mutate({ adminId: a.id, data: { status: 'active' } }, { onSuccess: () => (toast.success('قفل باز شد.'), done()) });
           else

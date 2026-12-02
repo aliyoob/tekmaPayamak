@@ -50,6 +50,7 @@ const settingsSchema = z.object({
     .nullable()
     .refine((v) => v !== null, 'الزامی'),
   blockLinksOnAdvertising: z.boolean(),
+  requireAdminTotp: z.boolean(),
   alertMobiles: z.array(z.object({ value: z.string().refine((v) => normalizeMobile(v) !== null, 'شماره موبایل معتبر نیست.') })),
 });
 type SettingsInput = z.input<typeof settingsSchema>;
@@ -62,6 +63,7 @@ function toForm(s: Settings): SettingsInput {
     defaultDailyMessageLimit: s.defaultDailyMessageLimit,
     defaultMaxTps: s.defaultMaxTps,
     blockLinksOnAdvertising: s.blockLinksOnAdvertising,
+    requireAdminTotp: s.requireAdminTotp,
     alertMobiles: s.alertMobiles.map((m) => ({ value: `0${m.slice(2)}` })),
   };
 }
@@ -99,6 +101,7 @@ function SettingsForm({ settings }: { settings: Settings }) {
       defaultDailyMessageLimit: v.defaultDailyMessageLimit!,
       defaultMaxTps: v.defaultMaxTps!,
       blockLinksOnAdvertising: v.blockLinksOnAdvertising,
+      requireAdminTotp: v.requireAdminTotp,
       alertMobiles: v.alertMobiles.map((m) => normalizeMobile(m.value)!),
     };
     update.mutate(
@@ -190,6 +193,30 @@ function SettingsForm({ settings }: { settings: Settings }) {
                 )}
               />
             </FieldGroup>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">امنیت ورود ادمین‌ها</CardTitle>
+            <CardDescription>تأیید دومرحله‌ای (کد شش‌رقمی برنامه احراز هویت پس از رمز عبور) را هر ادمین در «حساب من» روشن یا خاموش می‌کند.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Controller
+              control={form.control}
+              name="requireAdminTotp"
+              render={({ field }) => (
+                <FormField
+                  label="اجبار تأیید دومرحله‌ای برای همه ادمین‌ها"
+                  htmlFor={`${p}-totp`}
+                  orientation="horizontal"
+                  className="rounded-lg border p-3"
+                  description="پیش‌فرض خاموش است. با روشن کردن، ادمین‌هایی که تأیید دومرحله‌ای ندارند در ورود بعدی باید آن را راه‌اندازی کنند و هیچ ادمینی نمی‌تواند آن را برای خودش خاموش کند."
+                >
+                  <Switch id={`${p}-totp`} checked={field.value} onCheckedChange={field.onChange} />
+                </FormField>
+              )}
+            />
           </CardContent>
         </Card>
 

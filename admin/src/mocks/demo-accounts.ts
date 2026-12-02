@@ -13,14 +13,16 @@ export interface DemoAccount {
   email: string;
   roles: RoleName[];
   label: string;
+  /** Two-step verification is on: login asks for a TOTP code (`next = totp_verify`). */
+  totp?: boolean;
 }
 
 export const DEMO_ACCOUNTS: DemoAccount[] = [
   { email: 'admin@tekma.dev', roles: ['super_admin'], label: 'مدیر کل' },
-  { email: 'finance@tekma.dev', roles: ['finance'], label: 'مالی' },
+  { email: 'finance@tekma.dev', roles: ['finance'], label: 'مالی (با تأیید دومرحله‌ای)', totp: true },
   { email: 'support@tekma.dev', roles: ['support'], label: 'پشتیبانی' },
   { email: 'compliance@tekma.dev', roles: ['compliance'], label: 'بازبینی و انطباق' },
   { email: 'ops@tekma.dev', roles: ['operations'], label: 'عملیات فنی' },
   { email: 'readonly@tekma.dev', roles: ['read_only'], label: 'فقط‌خواندنی' },
-  { email: 'new@tekma.dev', roles: ['support'], label: 'ادمین جدید (رمز موقت + فعال‌سازی TOTP)' },
+  { email: 'new@tekma.dev', roles: ['support'], label: 'ادمین جدید (رمز موقت)' },
 ];

@@ -1,11 +1,6 @@
 import type { AdminCreate, AdminUpdate, RoleName } from '@/api/core/model';
-import { db, MOCK_TEMP_PASSWORD, newId, nowIso, type MockAdmin } from '../db';
+import { db, MOCK_TEMP_PASSWORD, newId, nowIso, publicAdmin, type MockAdmin } from '../db';
 import { applyPatch, audit, bounded, canonicalMobile, isIranMobile, json, noContent, paginate, problem, ROLE_PERMISSIONS, route, validation } from '../http';
-
-function publicAdmin(a: MockAdmin) {
-  const { password: _p, createdBy: _c, passwordResetBy: _r, ...rest } = a;
-  return rest;
-}
 
 function tempPassword() {
   return `${MOCK_TEMP_PASSWORD}-${Math.floor(Math.random() * 9000 + 1000)}`;
@@ -78,7 +73,10 @@ export const adminHandlers = [
     const target = db.admins.find((x) => x.id === params.adminId);
     if (!target) return problem(404, 'not_found');
     if (target.id === admin.id) return problem(409, 'self_change_forbidden');
+    // Lost device: two-step verification is off until the admin turns it on
+    // again (or enrolls at the next login when requireAdminTotp is on).
     target.totpEnrolled = false;
+    delete target.pendingTotpSecret;
     audit(admin, 'admin.reset_totp', 'admin', target.id);
     return noContent();
   }),

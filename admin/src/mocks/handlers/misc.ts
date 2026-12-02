@@ -304,6 +304,10 @@ const settingsHandlers = [
     if (!w || !Number.isInteger(w.end) || w.end < 0 || w.end > 1440) errors.push({ field: 'advertisingWindow.end', code: 'out_of_range', message: '0..1440' });
     if (!(body?.defaultDailyMessageLimit >= 1)) errors.push({ field: 'defaultDailyMessageLimit', code: 'too_small', message: 'min 1' });
     if (!(body?.defaultMaxTps >= 1)) errors.push({ field: 'defaultMaxTps', code: 'too_small', message: 'min 1' });
+    // PUT replaces every field: the booleans are required too.
+    for (const key of ['blockLinksOnAdvertising', 'requireAdminTotp'] as const) {
+      if (typeof body?.[key] !== 'boolean') errors.push({ field: key, code: 'required', message: 'required boolean' });
+    }
     (body?.alertMobiles ?? []).forEach((m, i) => {
       if (!isIranMobile(m)) errors.push({ field: `alertMobiles.${i}`, code: 'invalid_mobile', message: 'invalid mobile' });
     });

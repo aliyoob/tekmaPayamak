@@ -3,7 +3,8 @@
  * orval.config.ts `override.mutator`).
  *
  * - Sends `X-CSRF-Token` on every non-GET request once a session exists
- *   (token from /auth/me or /auth/totp/verify, see setCsrfToken).
+ *   (token from /auth/me, /auth/login `done` or /auth/totp/verify, see
+ *   setCsrfToken).
  * - Turns non-2xx answers into ApiError carrying the RFC 9457 problem, so the
  *   UI can render a Persian message by `code` (src/lib/errors.ts).
  * - Reports session-level failures (401 `unauthorized`, 403

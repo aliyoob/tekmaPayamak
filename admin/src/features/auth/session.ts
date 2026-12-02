@@ -25,7 +25,7 @@ export function useMe() {
   return useQuery(meQueryOptions());
 }
 
-/** After /auth/totp/verify: the response is the Me of the new session. */
+/** After /auth/login (`next = done`) or /auth/totp/verify: both return the Me of the new session. */
 export function rememberSession(queryClient: QueryClient, me: Me) {
   setCsrfToken(me.csrfToken);
   queryClient.setQueryData(meQueryKey, me);

@@ -27,10 +27,35 @@ describe('AdminsPage', () => {
     renderWithProviders(<AdminsPage />, { as: 'admin@tekma.dev' });
     const me = db.admins.find((a) => a.email === 'admin@tekma.dev')!;
     await user.click(await screen.findByRole('button', { name: `عملیات ${me.name}` }));
-    expect(screen.getByRole('menuitem', { name: /بازنشانی TOTP/ })).toHaveAttribute('data-disabled');
+    expect(screen.getByRole('menuitem', { name: /خاموش کردن تأیید دومرحله‌ای/ })).toHaveAttribute('data-disabled');
     await user.click(screen.getByRole('menuitem', { name: /ویرایش/ }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('checkbox', { name: /مدیر کل/ })).toBeDisabled();
+  });
+
+  it("turns another admin's two-step verification off (lost device)", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<AdminsPage />, { as: 'admin@tekma.dev' });
+    const finance = db.admins.find((a) => a.email === 'finance@tekma.dev')!;
+    const support = db.admins.find((a) => a.email === 'support@tekma.dev')!;
+    const financeRow = (await screen.findByText(finance.name)).closest('tr')!;
+    expect(within(financeRow).getByText(/تأیید دومرحله‌ای: روشن/)).toBeInTheDocument();
+    const supportRow = screen.getByText(support.name).closest('tr')!;
+    expect(within(supportRow).getByText(/تأیید دومرحله‌ای: خاموش/)).toBeInTheDocument();
+
+    // Nothing to turn off for an admin without it.
+    await user.click(within(supportRow).getByRole('button', { name: `عملیات ${support.name}` }));
+    expect(screen.getByRole('menuitem', { name: /خاموش کردن تأیید دومرحله‌ای/ })).toHaveAttribute('data-disabled');
+    await user.keyboard('{Escape}');
+
+    await user.click(within(financeRow).getByRole('button', { name: `عملیات ${finance.name}` }));
+    await user.click(screen.getByRole('menuitem', { name: /خاموش کردن تأیید دومرحله‌ای/ }));
+    const confirm = await screen.findByRole('alertdialog');
+    expect(within(confirm).getByText(/گم کرده است/)).toBeInTheDocument();
+    await user.click(within(confirm).getByRole('button', { name: 'خاموش کردن' }));
+
+    await waitFor(() => expect(finance.totpEnrolled).toBe(false));
+    await waitFor(() => expect(within(screen.getByText(finance.name).closest('tr')!).getByText(/تأیید دومرحله‌ای: خاموش/)).toBeInTheDocument());
   });
 
   it('hides management for read-only admins', async () => {

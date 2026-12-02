@@ -3,26 +3,26 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowRightIcon, KeyRoundIcon, ShieldCheckIcon, SmartphoneIcon } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { useEnrollTotp, useLogin, useVerifyTotp } from '@/api/core/auth/auth';
-import type { LoginChallenge, TotpEnrollment } from '@/api/core/model';
+import type { Me, TotpEnrollment } from '@/api/core/model';
 import { isApiError } from '@/api/fetcher';
 import { ErrorAlert } from '@/components/common/feedback';
-import { CopyButton, Mono } from '@/components/common/values';
+import { Mono } from '@/components/common/values';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { DEMO_ACCOUNTS, MOCK_PASSWORD, MOCK_TEMP_PASSWORD } from '@/mocks/demo-accounts';
 import { IS_MOCK } from '@/lib/config';
 import { toEnglishDigits } from '@/lib/format';
-import { rememberSession } from './session';
+import { meQueryKey, rememberSession } from './session';
+import { isCompleteTotpCode, TOTP_LENGTH_ERROR, TotpCodeField, TotpEnrollmentPanel } from './totp';
 
 const passwordSchema = z.object({
   identifier: z.string().trim().min(1, 'ایمیل یا موبایل را وارد کنید.'),
@@ -36,23 +36,59 @@ export function safeNext(next: string | null): string {
   return next;
 }
 
-function PasswordStep({ onChallenge }: { onChallenge: (c: LoginChallenge) => void }) {
+/** A second-factor step of /auth/login (`next` other than `done`). */
+interface TotpChallenge {
+  challengeId: string;
+  next: 'totp_verify' | 'totp_enroll';
+}
+
+/**
+ * Enters the panel once the session started: /auth/login answered `done` or
+ * /auth/totp/verify accepted the code. Both return the session's Me.
+ */
+function useFinishLogin() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const queryClient = useQueryClient();
+  return (me: Me | undefined) => {
+    if (me) {
+      rememberSession(queryClient, me);
+      router.replace(me.mustChangePassword ? '/change-password' : safeNext(params.get('next')));
+    } else {
+      // `done` without `me` (not in the contract): the app shell loads /auth/me
+      // and still sends a temporary password to /change-password.
+      queryClient.removeQueries({ queryKey: meQueryKey });
+      router.replace(safeNext(params.get('next')));
+    }
+  };
+}
+
+function PasswordStep({ onChallenge }: { onChallenge: (c: TotpChallenge) => void }) {
+  const finish = useFinishLogin();
   const login = useLogin({ mutation: { meta: { inlineErrors: true } } });
+  const [badAnswer, setBadAnswer] = useState<Error | null>(null);
   const form = useForm<PasswordValues>({ resolver: zodResolver(passwordSchema), defaultValues: { identifier: '', password: '' } });
   const idId = useId();
   const pwId = useId();
+  // `done`: keep the button busy while the router leaves the page.
+  const entering = login.isSuccess && login.data.next === 'done';
 
-  const submit = form.handleSubmit((values) =>
+  const submit = form.handleSubmit((values) => {
+    setBadAnswer(null);
     login.mutate(
       { data: { identifier: toEnglishDigits(values.identifier.trim()), password: values.password } },
       {
-        onSuccess: onChallenge,
+        onSuccess: (res) => {
+          if (res.next === 'done') finish(res.me);
+          else if (res.challengeId) onChallenge({ challengeId: res.challengeId, next: res.next });
+          else setBadAnswer(new Error(`login answered ${res.next} without challengeId`));
+        },
         onError: (e) => {
           if (isApiError(e) && e.code === 'invalid_credentials') form.setFocus('password');
         },
       },
-    ),
-  );
+    );
+  });
 
   return (
     <form onSubmit={submit} noValidate className="flex flex-col gap-5">
@@ -75,9 +111,9 @@ function PasswordStep({ onChallenge }: { onChallenge: (c: LoginChallenge) => voi
           <FieldError errors={[form.formState.errors.password]} />
         </Field>
       </FieldGroup>
-      {login.error ? <ErrorAlert error={login.error} title="ورود انجام نشد" /> : null}
-      <Button type="submit" size="lg" disabled={login.isPending}>
-        {login.isPending && <Spinner />}
+      {login.error || badAnswer ? <ErrorAlert error={login.error ?? badAnswer} title="ورود انجام نشد" /> : null}
+      <Button type="submit" size="lg" disabled={login.isPending || entering}>
+        {(login.isPending || entering) && <Spinner />}
         ادامه
       </Button>
       {IS_MOCK && <DemoAccounts onPick={(identifier, password) => form.reset({ identifier, password })} />}
@@ -90,7 +126,8 @@ function DemoAccounts({ onPick }: { onPick: (identifier: string, password: strin
     <div className="rounded-lg border border-dashed p-3 text-sm">
       <p className="mb-2 font-medium">حساب‌های آزمایشی (فقط حالت Mock)</p>
       <p className="mb-2 text-xs text-muted-foreground">
-        رمز همه: <Mono>{MOCK_PASSWORD}</Mono> (ادمین جدید: <Mono>{MOCK_TEMP_PASSWORD}</Mono>). کد TOTP: هر شش رقمی به‌جز ۰۰۰۰۰۰.
+        رمز همه: <Mono>{MOCK_PASSWORD}</Mono> (ادمین جدید: <Mono>{MOCK_TEMP_PASSWORD}</Mono>). تأیید دومرحله‌ای فقط برای حساب‌هایی که آن را روشن کرده‌اند (یا
+        وقتی در تنظیمات اجباری شود) پرسیده می‌شود؛ کد: هر شش رقمی به‌جز ۰۰۰۰۰۰.
       </p>
       <ul className="flex flex-wrap gap-1.5">
         {DEMO_ACCOUNTS.map((a) => (
@@ -116,21 +153,17 @@ function CodeStep({
   onExpired,
   onBack,
 }: {
-  challenge: LoginChallenge;
+  challenge: TotpChallenge;
   enrollment?: TotpEnrollment;
   onExpired: () => void;
   onBack: () => void;
 }) {
-  const router = useRouter();
-  const params = useSearchParams();
-  const queryClient = useQueryClient();
+  const finish = useFinishLogin();
   const verify = useVerifyTotp({ mutation: { meta: { inlineErrors: true } } });
   const [code, setCode] = useState('');
   const [touched, setTouched] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  const codeId = useId();
-  const normalized = toEnglishDigits(code).replace(/\D/g, '');
-  const invalid = touched && normalized.length !== 6;
+  const invalid = touched && !isCompleteTotpCode(code);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -139,14 +172,11 @@ function CodeStep({
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     setTouched(true);
-    if (normalized.length !== 6) return;
+    if (!isCompleteTotpCode(code)) return;
     verify.mutate(
-      { data: { challengeId: challenge.challengeId, code: normalized } },
+      { data: { challengeId: challenge.challengeId, code } },
       {
-        onSuccess: (me) => {
-          rememberSession(queryClient, me);
-          router.replace(me.mustChangePassword ? '/change-password' : safeNext(params.get('next')));
-        },
+        onSuccess: finish,
         onError: (err) => {
           if (isApiError(err) && err.code === 'challenge_expired') onExpired();
           setCode('');
@@ -158,37 +188,14 @@ function CodeStep({
 
   return (
     <form onSubmit={submit} noValidate className="flex flex-col gap-5">
-      {enrollment && (
-        <div className="flex flex-col items-center gap-3 rounded-lg border bg-muted/30 p-4 text-center">
-          <p className="text-sm">کد QR را با برنامه احراز هویت (Google Authenticator، Microsoft Authenticator یا مشابه) اسکن کنید.</p>
-          <div className="rounded-lg bg-white p-3">
-            <QRCodeSVG value={enrollment.otpauthUrl} size={176} level="M" title="کد QR فعال‌سازی تأیید دومرحله‌ای" />
-          </div>
-          <div className="flex flex-col items-center gap-1">
-            <span className="text-xs text-muted-foreground">یا این کلید را دستی وارد کنید:</span>
-            <div className="flex items-center gap-1">
-              <Mono className="rounded bg-background px-2 py-1 text-sm tracking-wider">{enrollment.secret.replace(/(.{4})/g, '$1 ').trim()}</Mono>
-              <CopyButton value={enrollment.secret} label="کپی کلید" />
-            </div>
-          </div>
-        </div>
-      )}
-      <Field data-invalid={invalid}>
-        <FieldLabel htmlFor={codeId}>{enrollment ? 'نخستین کد شش‌رقمی برنامه' : 'کد شش‌رقمی برنامه احراز هویت'}</FieldLabel>
-        <Input
-          id={codeId}
-          ref={inputRef}
-          dir="ltr"
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          maxLength={6}
-          className="h-12 text-center text-2xl tracking-[0.5em] tabular-nums"
-          value={code}
-          aria-invalid={invalid}
-          onChange={(e) => setCode(toEnglishDigits(e.target.value).replace(/\D/g, '').slice(0, 6))}
-        />
-        {invalid ? <FieldError>کد باید شش رقم باشد.</FieldError> : <FieldDescription>کد هر ۳۰ ثانیه عوض می‌شود.</FieldDescription>}
-      </Field>
+      {enrollment && <TotpEnrollmentPanel enrollment={enrollment} />}
+      <TotpCodeField
+        label={enrollment ? 'نخستین کد شش‌رقمی برنامه' : 'کد شش‌رقمی برنامه احراز هویت'}
+        value={code}
+        onChange={setCode}
+        error={invalid ? TOTP_LENGTH_ERROR : null}
+        inputRef={inputRef}
+      />
       {verify.error ? <ErrorAlert error={verify.error} title="تأیید انجام نشد" /> : null}
       <Button type="submit" size="lg" disabled={verify.isPending}>
         {verify.isPending && <Spinner />}
@@ -201,7 +208,7 @@ function CodeStep({
   );
 }
 
-function EnrollStep({ challenge, onExpired, onBack }: { challenge: LoginChallenge; onExpired: () => void; onBack: () => void }) {
+function EnrollStep({ challenge, onExpired, onBack }: { challenge: TotpChallenge; onExpired: () => void; onBack: () => void }) {
   const enroll = useEnrollTotp({ mutation: { meta: { inlineErrors: true } } });
   const { mutate } = enroll;
   useEffect(() => {
@@ -221,7 +228,7 @@ function EnrollStep({ challenge, onExpired, onBack }: { challenge: LoginChalleng
 }
 
 export function LoginFlow() {
-  const [challenge, setChallenge] = useState<LoginChallenge | null>(null);
+  const [challenge, setChallenge] = useState<TotpChallenge | null>(null);
   const [expired, setExpired] = useState(false);
   const onExpired = () => {
     setChallenge(null);
@@ -233,7 +240,11 @@ export function LoginFlow() {
   const header = {
     password: { icon: KeyRoundIcon, title: 'ورود به پنل مدیریت', description: 'ایمیل یا موبایل و رمز عبور خود را وارد کنید.' },
     totp_verify: { icon: SmartphoneIcon, title: 'تأیید دومرحله‌ای', description: 'کد برنامه احراز هویت را وارد کنید.' },
-    totp_enroll: { icon: ShieldCheckIcon, title: 'فعال‌سازی تأیید دومرحله‌ای', description: 'ورود به پنل بدون تأیید دومرحله‌ای ممکن نیست.' },
+    totp_enroll: {
+      icon: ShieldCheckIcon,
+      title: 'فعال‌سازی تأیید دومرحله‌ای',
+      description: 'تنظیمات سامانه تأیید دومرحله‌ای را برای همه ادمین‌ها اجباری کرده است؛ پیش از ورود آن را راه‌اندازی کنید.',
+    },
   }[step];
 
   return (

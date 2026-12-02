@@ -24,14 +24,33 @@ describe('SettingsPage', () => {
       advertisingWindow: { start: 570, end: 1320 },
       defaultDailyMessageLimit: 100_000,
       blockLinksOnAdvertising: true,
+      requireAdminTotp: false,
     });
     expect((puts[0]!.body as { alertMobiles: string[] }).alertMobiles).toContain('989351112233');
     await waitFor(() => expect(db.settings.advertisingWindow.start).toBe(570));
   });
 
+  it('makes two-step verification mandatory for every admin with the switch', async () => {
+    const user = userEvent.setup();
+    const puts = captureRequests('put', '/settings');
+    renderWithProviders(<SettingsPage />, { as: 'admin@tekma.dev' });
+
+    const toggle = await screen.findByRole('switch', { name: 'اجبار تأیید دومرحله‌ای برای همه ادمین‌ها' });
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByText(/در ورود بعدی باید آن را راه‌اندازی کنند/)).toBeInTheDocument();
+    await user.click(toggle);
+    expect(toggle).toBeChecked();
+    await user.click(screen.getByRole('button', { name: /ذخیره تنظیمات/ }));
+
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]!.body).toMatchObject({ requireAdminTotp: true, blockLinksOnAdvertising: true, advertisingWindow: { start: 480, end: 1320 } });
+    await waitFor(() => expect(db.settings.requireAdminTotp).toBe(true));
+  });
+
   it('is read-only without settings.manage', async () => {
     renderWithProviders(<SettingsPage />, { as: 'ops@tekma.dev' });
     expect(await screen.findByLabelText('از ساعت')).toBeDisabled();
+    expect(screen.getByRole('switch', { name: 'اجبار تأیید دومرحله‌ای برای همه ادمین‌ها' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: /ذخیره تنظیمات/ })).not.toBeInTheDocument();
   });
 

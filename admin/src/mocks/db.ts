@@ -35,6 +35,14 @@ export interface MockAdmin extends Admin {
   createdBy: string | null;
   /** Admins who reset this admin's password (four-eyes exclusion). */
   passwordResetBy: string[];
+  /** Secret from /auth/totp/setup awaiting /auth/totp/confirm. */
+  pendingTotpSecret?: string;
+}
+
+/** The Admin as the API returns it (mock-only bookkeeping stripped). */
+export function publicAdmin(a: MockAdmin): Admin {
+  const { password: _p, createdBy: _c, passwordResetBy: _r, pendingTotpSecret: _t, ...rest } = a;
+  return rest;
 }
 
 export interface MockPriceList {
@@ -104,7 +112,7 @@ function seed(): MockDb {
       mobile: mobile(),
       roles: acc.roles,
       status: 'active',
-      totpEnrolled: !isNew,
+      totpEnrolled: !!acc.totp,
       mustChangePassword: isNew,
       lastLoginAt: isNew ? null : past(5),
       createdAt: past(400, 60),
@@ -733,6 +741,7 @@ function seed(): MockDb {
     defaultDailyMessageLimit: 100_000,
     defaultMaxTps: 30,
     blockLinksOnAdvertising: true,
+    requireAdminTotp: false,
     alertMobiles: [admins[0]!.mobile!, opsAdmin.mobile!],
   };
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { FlaskConicalIcon, KeyRoundIcon, LogOutIcon, MenuIcon, MonitorIcon, MoonIcon, SunIcon } from 'lucide-react';
+import { FlaskConicalIcon, KeyRoundIcon, LogOutIcon, MenuIcon, MonitorIcon, MoonIcon, ShieldCheckIcon, SunIcon } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useTheme } from 'next-themes';
@@ -157,6 +157,11 @@ function UserMenu({ me }: { me: Me }) {
           </span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        <DropdownMenuItem asChild>
+          <Link href="/account">
+            <ShieldCheckIcon /> حساب من و تأیید دومرحله‌ای
+          </Link>
+        </DropdownMenuItem>
         <DropdownMenuItem asChild>
           <Link href="/change-password">
             <KeyRoundIcon /> تغییر رمز عبور
