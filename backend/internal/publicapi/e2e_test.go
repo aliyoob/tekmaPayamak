@@ -254,8 +254,8 @@ func TestEndToEnd(t *testing.T) {
 	// Sandbox key: simulated in-process, no money.
 	sb := client{t: t, base: api.URL, key: testKey}
 	resp, out = sb.do(http.MethodPost, "/v1/sms", map[string]any{"recipients": []string{"09122222222"}, "body": "test"}, nil)
-	if resp.StatusCode != http.StatusAccepted || out["sandbox"] != true {
-		t.Fatalf("sandbox send = %d %v", resp.StatusCode, out)
+	if resp.StatusCode != http.StatusAccepted || out["sandbox"] != true || out["totalPrice"] != float64(0) {
+		t.Fatalf("sandbox send = %d %v (sandbox prices are 0)", resp.StatusCode, out)
 	}
 	sbID := out["messages"].([]any)[0].(map[string]any)["id"].(string)
 	waitFor(t, "sandbox DELIVERED", 30*time.Second, func() bool {

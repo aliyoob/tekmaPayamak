@@ -640,6 +640,11 @@ func (s *Service) buildMessages(ctx context.Context, tx pgx.Tx, it *intake, init
 			quotes[k] = q
 		}
 		m.Price, m.Cost, m.PriceListID = q.Charge, q.Cost, q.PriceListID
+		if !in.Live {
+			// Sandbox traffic is free: its prices are 0 everywhere they are
+			// reported (api/public/openapi.yaml, "Sandbox").
+			m.Price, m.Cost = billing.Charge{}, 0
+		}
 
 		if in.Live {
 			acc, ok := routes[r.operator]

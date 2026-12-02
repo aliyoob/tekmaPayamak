@@ -239,6 +239,10 @@ func TestSandbox(t *testing.T) {
 	if !res.Sandbox || h.message(res.Messages[0].ID).AccountID != "" {
 		t.Fatalf("sandbox result = %+v", res)
 	}
+	// Sandbox prices are 0 (the default price list does price this send).
+	if m := h.message(res.Messages[0].ID); res.TotalPrice != 0 || res.Messages[0].Price != 0 || m.Price.Gross() != 0 || m.Cost != 0 {
+		t.Fatalf("sandbox priced: total %d, message %d, stored %+v cost %d", res.TotalPrice, res.Messages[0].Price, m.Price, m.Cost)
+	}
 	h.drain()
 	wantStatus(t, h.statuses(res), providers.StatusDelivered)
 	if tot := h.totals(h.tenant.ID); tot.Held != 0 || tot.Available != credit || tot.Revenue != 0 {
