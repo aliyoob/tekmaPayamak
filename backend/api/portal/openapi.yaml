@@ -1437,7 +1437,7 @@ paths:
       operationId: createTemplate
       x-permission: templates.manage
       summary: Request a new template (reviewed by an admin)
-      description: Parameters are written `{1}`, `{2}`, … in order. 422 `validation_failed`.
+      description: Parameters are written `{0}`, `{1}`, … in order (as the Public API). 422 `validation_failed`.
       requestBody:
         required: true
         content:
@@ -3106,7 +3106,7 @@ components:
           maxItems: 5000
           items: { $ref: '#/components/schemas/P2PItem' }
         body: { type: string, maxLength: 4000 }
-        sendAt: { type: string, format: date-time, description: Schedule (future, at most 30 days). }
+        sendAt: { type: string, format: date-time, description: 'Schedule (future, at most 30 days).' }
         sandbox: { type: boolean, default: false, description: Simulate without providers or money. }
     RecipientIssue:
       type: object

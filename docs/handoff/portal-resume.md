@@ -26,6 +26,33 @@ continue with "Next steps".
   mocks). If a note is missing, the agent stopped before writing it: check `git log` and
   `git status` for that area's paths.
 
+## Where each area stopped (from the agents' final reports)
+
+At the pause the tree was clean (everything committed), no server was running and `make check`
+passed; `go test ./internal/portalapi/` passed against Postgres.
+
+- **identity — done.** All 44 operations of auth/account/team/notifications/developers, customers +
+  notify (codes, notifications, preferences, low-balance alert, dev outbox
+  `GET /portal/v1/_dev/outbox?mobile=…|email=…`), API call log, `NOTIFY_SYSTEM_TENANT_ID`. Open:
+  `tenant.Service.CreateTx` so signup is fully atomic (today an orphan tenant is closed on failure);
+  email has no transport (recorded as `skipped`); a locked code challenge answers 429.
+- **messaging — 31/39 handlers (wip commit).** Left: the 7 ticket handlers (support module done),
+  the dashboard handler (query written, untested), handler tests + cross-tenant checks. Requests:
+  the admin gate caps mounted admin routes at 1 MiB, so `POST /admin/v1/support/attachments` needs
+  the upload limit; `go mod tidy` (golang.org/x/text is now direct).
+- **kyc — domain done, HTTP not wired.** `internal/kyc` (+fake), `internal/payments` (+fake gateway
+  page), `billing/portal.go` are built and tested. Left: `wire_kyc.go` + `App.KYC()`, all 24
+  `area_kyc.go` handlers, `api/admin/kyc.yaml` + its server, the core.yaml additions (`checking`,
+  `kycLevel`, `topup_online`) and their adminapi mapping, handler and admin route tests. Fake dev
+  scenarios are in `portal-progress-kyc.md`.
+- **frontend — foundation done, no pages yet.** Workspace (admin unchanged and green), `@tekma/ui`
+  (every component in the brief, 33 tests), portal scaffold (proxy, generated client, MSW with
+  stateful Persian data, fetcher/CSRF, labels, session hooks, nav model, banners). Left: shell
+  wiring + route guard, auth pages, dashboard, placeholders, `%5F%5Fui` gallery route, auth-flow
+  test, `pnpm build` (watch the font path outside the app), visual pass. The spec's YAML quoting
+  was fixed after the pause, so the in-memory repair in `portal/orval.config.ts` can go.
+  Mock-mode demo logins and conventions are in `portal-progress-frontend.md`.
+
 ## Next steps (in order)
 
 1. Read the four progress notes; finish each area's remaining items (re-spawn one agent per area
