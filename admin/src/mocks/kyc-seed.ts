@@ -34,7 +34,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const iso = (t: number) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
 
-/** Valid national codes of the fake inquiry provider (docs/handoff/portal-progress-kyc.md). */
+/** Valid national codes of the fake inquiry provider (docs/handoff/portal.md, بخش ۳). */
 const NATIONAL_CODES = ['0012345679', '0023456787', '0034567895', '0045678901', '1234567891', '0087654326', '0065432101', '0098765434'];
 const COMPANY_IDS = ['10100000141', '10100000160', '10100000249', '10100000137'];
 

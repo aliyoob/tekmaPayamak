@@ -4,7 +4,7 @@
  * the step path computed like internal/kyc/state.go. Checks resolve after a
  * few seconds (no background worker: a timer, and lazily on every read).
  *
- * Fake rules (same as KYC_PROVIDER=fake on the server, docs/handoff/portal-progress-kyc.md):
+ * Fake rules (same as KYC_PROVIDER=fake on the server, docs/handoff/portal.md, بخش ۳):
  * birth day 13 → pending (shahkar_mismatch), 14 → rejected (deceased),
  * 17 → rejected (identity_mismatch), 18 → rejected (invalid_national_code),
  * postal code starting with 0 → rejected (postal_invalid), any other → verified.

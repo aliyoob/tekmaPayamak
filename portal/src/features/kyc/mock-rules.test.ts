@@ -1,4 +1,4 @@
-/** The stateful KYC mock follows the server's fake rules (docs/handoff/portal-progress-kyc.md). */
+/** The stateful KYC mock follows the server's fake rules (docs/handoff/portal.md, بخش ۳). */
 import { describe, expect, it } from 'vitest';
 import type { KycState, OtpChallenge } from '@/api/generated/model';
 import { DEMO } from '@/mocks/db';
