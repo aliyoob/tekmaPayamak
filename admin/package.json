@@ -11,6 +11,7 @@
     "dev": "next dev --port 3000",
     "dev:real": "NEXT_PUBLIC_API_MODE=real next dev --port 3000",
     "build": "next build",
+    "build:mock": "NEXT_PUBLIC_API_MODE=mock ALLOW_MOCK_BUILD=1 next build",
     "start": "next start --port 3000",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc --noEmit",
