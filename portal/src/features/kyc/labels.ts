@@ -21,7 +21,6 @@ import {
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
-import { isApiError } from '@/api/fetcher';
 import type { KycDocumentStatus, KycDocumentType, KycReasonCode, KycStepKey } from '@/api/generated/model';
 import { errorMessage } from '@/lib/errors';
 
@@ -129,21 +128,7 @@ export const INQUIRY_CONSENT =
 export const COMPANY_CONSENT =
   'به تکما پیامک اجازه می‌دهم اطلاعات ثبتی، وضعیت و صاحبان امضای شرکت را از سامانه اشخاص حقوقی استعلام کند و نمایندگی مرا با آن تطبیق دهد.';
 
-/** Area problem codes not (yet) in src/lib/errors.ts. */
-const kycProblems: Record<string, string> = {
-  under_age: 'برای احراز باید دست‌کم ۱۸ سال داشته باشید.',
-  level1_required: 'ابتدا احراز پایه (سطح ۱) را کامل کنید.',
-  liveness_passed: 'احراز چهره شما قبلاً انجام شده است.',
-  liveness_completed: 'این نشست احراز چهره تمام شده است؛ دوباره شروع کنید.',
-  liveness_unavailable: 'احراز چهره فعلاً در دسترس نیست؛ مدارک را بارگذاری کنید.',
-  commitment_signed: 'تعهدنامه قبلاً امضا شده است.',
-  too_many_documents: 'تعداد مدارک بیش از حد مجاز است؛ موارد اضافه را حذف کنید.',
-  inquiry_unavailable: 'سامانه استعلام فعلاً در دسترس نیست؛ کمی بعد دوباره تلاش کنید.',
-  otp_unavailable: 'ارسال کد فعلاً ممکن نیست؛ کمی بعد دوباره تلاش کنید.',
-};
-
 export function kycErrorMessage(error: unknown): string {
-  if (isApiError(error) && kycProblems[error.code]) return kycProblems[error.code]!;
   return errorMessage(error);
 }
 

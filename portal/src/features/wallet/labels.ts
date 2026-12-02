@@ -54,8 +54,3 @@ export const channelLabel: Record<PriceRowChannel, string> = {
 export const priceOperatorLabel = (o: PriceRowOperator) => (o === 'any' ? 'همه اپراتورها' : operatorLabel[o]);
 export const encodingLabel: Record<PriceRowEncoding, string> = { any: 'همه', gsm7: 'لاتین', ucs2: 'فارسی' };
 export const priceLineClassLabel = (c: PriceRowLineClass) => (c === 'any' ? 'همه خطوط' : lineClassLabel[c]);
-
-/** Wallet problem codes not (yet) in src/lib/errors.ts. */
-export const walletProblems: Record<string, string> = {
-  gateway_unavailable: 'درگاه پرداخت فعلاً در دسترس نیست؛ کمی بعد دوباره تلاش کنید.',
-};

@@ -4,7 +4,6 @@
  * documents, the commitment letter signed with an SMS code, and the review
  * request. Error codes follow the portal spec.
  */
-import { delay, http } from 'msw';
 import type {
   Address,
   Commitment,
@@ -21,7 +20,7 @@ import type {
 import { isValidCompanyId, isValidNationalCode, jalaliAge, normalizeIdDigits } from '@/features/kyc/national-code';
 import { compareJalali, formatJalaliYmd, parseJalali, toJalali } from '@tekma/ui/jalali';
 import { db, MOCK_BAD_OTP, newId, nowIso, scoped, strip, type MockAccount } from '../db';
-import { BASE, getSession, json, noContent, notFound, problem, ROLE_PERMISSIONS, roleIn, route, validation } from '../http';
+import { json, noContent, notFound, problem, route, validation } from '../http';
 import {
   addressFor,
   advanceKyc,
@@ -51,34 +50,6 @@ const OTP_TTL_SECONDS = 120;
 const postalLookups = new WeakMap<MockAccount, number[]>();
 
 const digits = (v: unknown) => (typeof v === 'string' ? normalizeIdDigits(v) : '');
-
-/**
- * acceptCommitment takes an optional body: the shared `route()` rejects an
- * empty JSON body, so this one handler does its own session checks.
- */
-function optionalBodyRoute(path: string, permission: 'kyc.manage', resolver: (ctx: { account: MockAccount; body: unknown }) => Response) {
-  return http.post(`${BASE}${path}`, async ({ request }) => {
-    if (process.env.NODE_ENV !== 'test') await delay(280);
-    const s = getSession();
-    const user = s ? db.users.find((u) => u.id === s.userId) : undefined;
-    if (!s || !user) return problem(401, 'unauthorized');
-    if (request.headers.get('X-CSRF-Token') !== s.csrfToken) return problem(403, 'csrf_failed');
-    const role = roleIn(user.id, s.accountId);
-    const account = db.accounts.find((a) => a.id === s.accountId);
-    if (!account || !role) return problem(403, 'no_account');
-    if (!ROLE_PERMISSIONS[role].includes(permission)) return problem(403, 'forbidden');
-    const text = await request.text();
-    let body: unknown;
-    if (text.trim()) {
-      try {
-        body = JSON.parse(text);
-      } catch {
-        return problem(400, 'invalid_json');
-      }
-    }
-    return resolver({ account, body });
-  });
-}
 
 export const kycHandlers = [
   route('get', '/kyc', 'session', ({ account }) => json<KycState>(kycStateView(account))),
@@ -222,7 +193,7 @@ export const kycHandlers = [
     json<Commitment>({ version: COMMITMENT_VERSION, text: COMMITMENT_TEXT, signedAt: kycOf(account).commitmentSignedAt }),
   ),
 
-  optionalBodyRoute('/kyc/commitment', 'kyc.manage', ({ account, body }) => {
+  route<unknown>('post', '/kyc/commitment', 'kyc.manage', ({ account, body }) => {
     advanceKyc(account);
     const k = kycOf(account);
     if (account.kycLevel < 1) return problem(409, 'level1_required');

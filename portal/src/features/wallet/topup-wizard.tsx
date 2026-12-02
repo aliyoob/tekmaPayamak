@@ -38,7 +38,7 @@ import { useUpload } from '@/features/kyc/upload';
 import { IS_MOCK } from '@/lib/config';
 import { errorMessage } from '@/lib/errors';
 import { amountError, estimateLabel, estimateMessages, formatTomanInput, parseTomanInput, presetLabel, presetsWithin } from './amount';
-import { methodInfo, walletProblems, type TopupMethod } from './labels';
+import { methodInfo, type TopupMethod } from './labels';
 
 /** A unique Idempotency-Key per opened wizard (one payment per attempt, even on double clicks). */
 export function newIdempotencyKey(): string {
@@ -54,7 +54,7 @@ export function goToGateway(url: string, push: (href: string) => void) {
   else window.location.assign(url);
 }
 
-const walletError = (e: unknown) => (isApiError(e) && walletProblems[e.code]) || errorMessage(e);
+const walletError = (e: unknown) => errorMessage(e);
 
 export function TopupDialog({ open, onOpenChange, initialToman }: { open: boolean; onOpenChange: (open: boolean) => void; initialToman?: number }) {
   return (

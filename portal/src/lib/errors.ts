@@ -69,12 +69,22 @@ export const problemMessages: Record<string, string> = {
   consent_required: 'برای ادامه، رضایت استعلام را تأیید کنید.',
   liveness_expired: 'مهلت احراز زنده تمام شد. دوباره شروع کنید.',
   document_locked: 'این مدرک در حال بررسی است و تغییر نمی‌کند.',
+  under_age: 'برای احراز باید دست‌کم ۱۸ سال داشته باشید.',
+  level1_required: 'ابتدا احراز پایه (سطح ۱) را کامل کنید.',
+  liveness_passed: 'احراز چهره شما قبلاً انجام شده است.',
+  liveness_completed: 'این نشست احراز چهره تمام شده است؛ دوباره شروع کنید.',
+  liveness_unavailable: 'احراز چهره فعلاً در دسترس نیست؛ مدارک را بارگذاری کنید.',
+  commitment_signed: 'تعهدنامه قبلاً امضا شده است.',
+  too_many_documents: 'تعداد مدارک بیش از حد مجاز است؛ موارد اضافه را حذف کنید.',
+  inquiry_unavailable: 'سامانه استعلام فعلاً در دسترس نیست؛ کمی بعد دوباره تلاش کنید.',
+  otp_unavailable: 'ارسال کد فعلاً ممکن نیست؛ کمی بعد دوباره تلاش کنید.',
 
   // wallet
   amount_out_of_range: 'مبلغ خارج از محدوده مجاز است.',
   daily_topup_limit: 'سقف شارژ روزانه حساب‌های تازه پر شده است.',
   duplicate_reference: 'این شماره پیگیری قبلاً ثبت شده است.',
   insufficient_funds: 'موجودی کیف پول کافی نیست.',
+  gateway_unavailable: 'درگاه پرداخت فعلاً در دسترس نیست؛ کمی بعد دوباره تلاش کنید.',
 
   // messaging / templates / lines
   invalid_recipients: 'گیرنده معتبری پیدا نشد.',

@@ -231,10 +231,14 @@ export function route<B = unknown, P extends PathParams = PathParams>(
     let body: unknown = undefined;
     const type = request.headers.get('content-type') ?? '';
     if (method !== 'get' && method !== 'delete' && type.includes('application/json')) {
-      try {
-        body = await request.clone().json();
-      } catch {
-        return problem(400, 'invalid_json', { errors: [{ field: '', code: 'invalid_format', message: 'malformed JSON' }] });
+      // An empty body is no body (acceptCommitment's first call sends none).
+      const text = await request.clone().text();
+      if (text.trim()) {
+        try {
+          body = JSON.parse(text);
+        } catch {
+          return problem(400, 'invalid_json', { errors: [{ field: '', code: 'invalid_format', message: 'malformed JSON' }] });
+        }
       }
     }
     return resolver({
