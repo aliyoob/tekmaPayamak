@@ -132,7 +132,7 @@ func (s *Server) gate(next http.Handler) http.Handler {
 			op = goOpName(route.Operation.OperationID)
 		}
 		limit := int64(maxJSONBody)
-		if uploadOps[op] {
+		if uploadOps[op] || (route == nil && s.mountedUpload(r)) {
 			limit = maxUploadBody
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
@@ -169,6 +169,24 @@ func (s *Server) gate(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// mountedUpload reports whether r is a multipart request to a mounted
+// route registered with app.AddAdminUploadRoute.
+func (s *Server) mountedUpload(r *http.Request) bool {
+	if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/") {
+		return false
+	}
+	rel, ok := strings.CutPrefix(r.URL.Path, basePath)
+	if !ok {
+		return false
+	}
+	for _, u := range s.uploads {
+		if u.Matches(r.Method, rel) {
+			return true
+		}
+	}
+	return false
 }
 
 // strictAuthorize repeats the authorization of gate inside the generated

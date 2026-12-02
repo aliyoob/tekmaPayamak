@@ -13,7 +13,9 @@
 // strict server for core.yaml operations):
 //
 //  1. session cookie → iam.Principal (iam.WithAdmin + audit actor in ctx);
-//  2. body size limit (1 MiB JSON, 11 MiB for the two upload operations);
+//  2. body size limit (1 MiB JSON, 11 MiB for the upload operations of
+//     core.yaml and for multipart requests to mounted routes registered
+//     with app.AddAdminUploadRoute);
 //  3. CSRF: every non-GET request carrying a valid session must send
 //     X-CSRF-Token (pre-session operations are exempt) → 403 csrf_failed;
 //  4. for core.yaml operations: authentication (401), password change
