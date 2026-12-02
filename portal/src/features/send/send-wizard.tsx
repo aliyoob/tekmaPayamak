@@ -225,7 +225,7 @@ export function SendWizard() {
                       {effective.sandbox ? (
                         <Badge tone="violet">آزمایشی</Badge>
                       ) : quote.data && quoteEnabled ? (
-                        <Money rial={quote.data.total} compact unit={false} />
+                        <Money rial={quote.data.total} compact className="text-[0.8125rem]" />
                       ) : (
                         '—'
                       )}
