@@ -152,6 +152,9 @@ type DLRScheduler interface {
 	Schedule(ctx context.Context, tx pgx.Tx, items []DLRItem) error
 	// Forget drops the schedule of messages that reached a final status.
 	Forget(ctx context.Context, tx pgx.Tx, messageIDs []string) error
+	// EnsureExpiry adds an expiry-only row for a message that has none
+	// (an existing schedule is kept).
+	EnsureExpiry(ctx context.Context, tx pgx.Tx, item DLRItem) error
 }
 
 // AdapterSource resolves adapters (providers.Manager).

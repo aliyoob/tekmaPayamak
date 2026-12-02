@@ -361,6 +361,7 @@ func (s *Service) sendTx(ctx context.Context, tx pgx.Tx, it *intake) (SendResult
 	if err := insertRequest(ctx, tx, req, in.IdempotencyKey, in.RequestHash); err != nil {
 		return SendResult{}, err
 	}
+	jobs := s.planIntakeJobs(it, msgs, notBefore, pacedFrom)
 	if err := insertMessages(ctx, tx, msgs); err != nil {
 		return SendResult{}, err
 	}
@@ -374,8 +375,10 @@ func (s *Service) sendTx(ctx context.Context, tx pgx.Tx, it *intake) (SendResult
 	if err := insertEvents(ctx, tx, evs); err != nil {
 		return SendResult{}, err
 	}
-	if err := s.enqueueIntake(ctx, tx, it, msgs, notBefore, pacedFrom); err != nil {
-		return SendResult{}, err
+	if len(jobs) > 0 {
+		if _, err := s.Jobs.InsertManyTx(ctx, tx, jobs); err != nil {
+			return SendResult{}, fmt.Errorf("messaging: enqueue: %w", err)
+		}
 	}
 
 	res := SendResult{RequestID: it.reqID, Sandbox: !in.Live, Status: "queued", Accepted: len(msgs),
@@ -710,46 +713,53 @@ func (s *Service) pace(ctx context.Context, tx pgx.Tx, it *intake, n int) (*time
 	return &start, nil
 }
 
-// enqueueIntake inserts the submit (live) or sandbox jobs.
-func (s *Service) enqueueIntake(ctx context.Context, tx pgx.Tx, it *intake, msgs []*Message, notBefore, pacedFrom *time.Time) error {
+// planIntakeJobs returns the submit (live) or sandbox jobs of a new
+// request. A paced message gets its job's time as not_before, so the
+// sweeper never mistakes a paced message for an orphan.
+func (s *Service) planIntakeJobs(it *intake, msgs []*Message, notBefore, pacedFrom *time.Time) []river.InsertManyParams {
 	var params []river.InsertManyParams
 	if !it.in.Live {
-		all := make([]string, len(msgs))
-		for i, m := range msgs {
-			all[i] = m.ID
+		for _, ch := range chunkMsgs(msgs, JobBatchSize) {
+			params = append(params, sandboxJob(idsOf(ch), notBefore))
 		}
-		for _, ch := range chunkIDs(all, JobBatchSize) {
-			params = append(params, sandboxJob(ch, notBefore))
+		return params
+	}
+	byAcc := map[string][]*Message{}
+	var order []string
+	for _, m := range msgs {
+		if _, ok := byAcc[m.AccountID]; !ok {
+			order = append(order, m.AccountID)
 		}
-	} else {
-		byAcc := map[string][]string{}
-		var order []string
-		for _, m := range msgs {
-			if _, ok := byAcc[m.AccountID]; !ok {
-				order = append(order, m.AccountID)
-			}
-			byAcc[m.AccountID] = append(byAcc[m.AccountID], m.ID)
-		}
-		offset := 0
-		for _, acc := range order {
-			for _, ch := range chunkIDs(byAcc[acc], JobBatchSize) {
-				at := notBefore
-				if pacedFrom != nil {
-					t := pacedFrom.Add(time.Duration(float64(offset) / float64(it.tenant.MaxTPS) * float64(time.Second)))
-					if t.After(it.now) {
-						at = &t
+		byAcc[m.AccountID] = append(byAcc[m.AccountID], m)
+	}
+	offset := 0
+	for _, acc := range order {
+		for _, ch := range chunkMsgs(byAcc[acc], JobBatchSize) {
+			at := notBefore
+			if pacedFrom != nil {
+				t := pacedFrom.Add(time.Duration(float64(offset) / float64(it.tenant.MaxTPS) * float64(time.Second)))
+				if t.After(it.now) {
+					at = &t
+					for _, m := range ch {
+						m.NotBefore = &t
 					}
 				}
-				params = append(params, submitJob(acc, ch, it.class, at))
-				offset += len(ch)
 			}
+			params = append(params, submitJob(acc, idsOf(ch), it.class, at))
+			offset += len(ch)
 		}
 	}
-	if len(params) == 0 {
-		return nil
+	return params
+}
+
+func chunkMsgs(msgs []*Message, n int) [][]*Message {
+	var out [][]*Message
+	for len(msgs) > n {
+		out = append(out, msgs[:n])
+		msgs = msgs[n:]
 	}
-	if _, err := s.Jobs.InsertManyTx(ctx, tx, params); err != nil {
-		return fmt.Errorf("messaging: enqueue: %w", err)
+	if len(msgs) > 0 {
+		out = append(out, msgs)
 	}
-	return nil
+	return out
 }

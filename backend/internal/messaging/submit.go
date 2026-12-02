@@ -254,7 +254,7 @@ func (s *Service) claim(ctx context.Context, req *Request, call []*Message, accI
 		var deferred []string
 		var deferAt time.Time
 		for _, m := range locked {
-			if m.AccountID != accID || !isReady(m.Status) || (m.NotBefore != nil && m.NotBefore.After(u.now)) {
+			if m.AccountID != accID || !isReady(m.Status) || notYet(m, u.now) {
 				continue
 			}
 			if window != nil && !window.open {
@@ -286,6 +286,16 @@ func (s *Service) claim(ctx context.Context, req *Request, call []*Message, accI
 		return s.finishTx(ctx, tx, u, params, nil, false)
 	})
 	return claimed, err
+}
+
+// ClaimSkew tolerates clock skew between the database (which makes River
+// jobs available at their scheduled time) and this process: a message whose
+// not_before is at most this far ahead is claimed by its job.
+const ClaimSkew = 30 * time.Second
+
+// notYet reports whether m must wait for a later job.
+func notYet(m *Message, now time.Time) bool {
+	return m.NotBefore != nil && m.NotBefore.After(now.Add(ClaimSkew))
 }
 
 type windowState struct {
@@ -521,7 +531,11 @@ func (s *Service) applySubmit(ctx context.Context, job *river.Job[SubmitArgs], c
 					return err
 				}
 			}
+			_, tripped := trips[routing.AccountKey(rt.rec.ID)]
 			switch {
+			case tripped:
+				// Opened by this very call (e.g. credit ran out mid-batch):
+				// accepted recipients must not close it again.
 			case success:
 				if err := s.Circuits.Success(ctx, tx, routing.AccountKey(rt.rec.ID)); err != nil {
 					return err

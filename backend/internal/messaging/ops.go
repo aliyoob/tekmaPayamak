@@ -40,6 +40,7 @@ func (s *Service) ApplyProviderStatus(ctx context.Context, tx pgx.Tx, accountID 
 		return m, false, nil
 	}
 	u := s.newUOW(tx)
+	from := m.Status
 	if upd.Status.IsRejection() || upd.Status == providers.StatusUndelivered || upd.Status == providers.StatusExpired {
 		m.ErrorCode = upd.RawCode
 	}
@@ -55,7 +56,20 @@ func (s *Service) ApplyProviderStatus(ctx context.Context, tx pgx.Tx, accountID 
 	if err := saveMessage(ctx, tx, m, u.now); err != nil {
 		return nil, false, err
 	}
+	if from == providers.StatusAmbiguous && !m.Status.IsFinal() && s.DLR != nil {
+		// Leaving AMBIGUOUS for a non-final status: make sure the message
+		// still expires if no final report ever comes.
+		if err := s.DLR.EnsureExpiry(ctx, tx, s.expiryItem(m, u.now)); err != nil {
+			return nil, false, err
+		}
+	}
 	return m, true, u.flush(ctx)
+}
+
+// expiryItem is an expiry-only DLR row for m.
+func (s *Service) expiryItem(m *Message, now time.Time) DLRItem {
+	return DLRItem{MessageID: m.ID, AccountID: m.AccountID, BatchRef: m.BatchRef, ProviderRef: m.ProviderRef,
+		MSISDN: m.MSISDN, SubmittedAt: now, Push: true}
 }
 
 func (s *Service) findForUpdate(ctx context.Context, tx pgx.Tx, accountID string, upd providers.StatusUpdate) (*Message, error) {
@@ -202,14 +216,23 @@ func (s *Service) ResolveAmbiguous(ctx context.Context, messageID string, decisi
 			if err := u.settle(ctx, m, false); err != nil {
 				return err
 			}
-			if s.DLR != nil && (m.BatchRef != "" || m.ProviderRef != "") {
-				push := true
-				if rec, err := s.Accounts.Get(ctx, tx, m.AccountID); err == nil && s.Placement != nil &&
-					s.Placement(rec.Kind) == providers.PlacementAnyProcess {
-					push = false // pull providers are polled; the poller skips non-pullers
+			if s.DLR != nil {
+				pull := false
+				if m.BatchRef != "" || m.ProviderRef != "" {
+					if rec, err := s.Accounts.Get(ctx, tx, m.AccountID); err == nil && s.Placement != nil &&
+						s.Placement(rec.Kind) == providers.PlacementAnyProcess {
+						pull = true // the poller asks pull providers; it turns non-pullers into expiry-only rows
+					}
 				}
-				if err := s.DLR.Schedule(ctx, tx, []DLRItem{{MessageID: m.ID, AccountID: m.AccountID, BatchRef: m.BatchRef,
-					ProviderRef: m.ProviderRef, MSISDN: m.MSISDN, SubmittedAt: u.now, Push: push}}); err != nil {
+				item := s.expiryItem(m, u.now)
+				if pull {
+					item.Push = false
+					if err := s.DLR.Schedule(ctx, tx, []DLRItem{item}); err != nil {
+						return err
+					}
+				} else if err := s.DLR.EnsureExpiry(ctx, tx, item); err != nil {
+					// Without refs nothing can be polled, but the message
+					// must still reach a final status (EXPIRED after 72h).
 					return err
 				}
 			}
@@ -312,7 +335,11 @@ func (s *Service) sweepOrphans(ctx context.Context, now time.Time) error {
 	for _, k := range order {
 		group := groups[k]
 		if !group[0].Live {
-			if _, err := s.Jobs.InsertMany(ctx, []river.InsertManyParams{sandboxJob(idsOf(group), nil)}); err != nil {
+			var params []river.InsertManyParams
+			for _, ch := range chunkMsgs(group, JobBatchSize) {
+				params = append(params, sandboxJob(idsOf(ch), nil))
+			}
+			if _, err := s.Jobs.InsertMany(ctx, params); err != nil {
 				return err
 			}
 			continue
@@ -323,7 +350,11 @@ func (s *Service) sweepOrphans(ctx context.Context, now time.Time) error {
 			return err
 		}
 		if usable {
-			if _, err := s.Jobs.InsertMany(ctx, []river.InsertManyParams{submitJob(k.acc, idsOf(group), group[0].Class, nil)}); err != nil {
+			var params []river.InsertManyParams
+			for _, ch := range chunkMsgs(group, JobBatchSize) {
+				params = append(params, submitJob(k.acc, idsOf(ch), group[0].Class, nil))
+			}
+			if _, err := s.Jobs.InsertMany(ctx, params); err != nil {
 				return err
 			}
 			continue
@@ -364,7 +395,7 @@ func (w *SandboxWorker) Work(ctx context.Context, job *river.Job[SandboxArgs]) e
 		batch := "sandbox-" + ids.NewString()
 		var reqClass *Request
 		for _, m := range msgs {
-			if m.Live || !isReady(m.Status) || (m.NotBefore != nil && m.NotBefore.After(u.now)) {
+			if m.Live || !isReady(m.Status) || notYet(m, u.now) {
 				continue
 			}
 			if reqClass == nil || reqClass.ID != m.RequestID {

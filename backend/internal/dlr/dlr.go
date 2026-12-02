@@ -97,6 +97,19 @@ func (s *Service) Schedule(ctx context.Context, tx pgx.Tx, items []messaging.DLR
 	return nil
 }
 
+// EnsureExpiry implements messaging.DLRScheduler: an expiry-only row,
+// unless the message already has a schedule.
+func (s *Service) EnsureExpiry(ctx context.Context, tx pgx.Tx, it messaging.DLRItem) error {
+	_, err := tx.Exec(ctx, `INSERT INTO dlr_polls (message_id, account_id, batch_ref, provider_ref, msisdn,
+		submitted_at, next_poll_at, attempts, not_found, fast, push) VALUES ($1,$2,$3,$4,$5,$6,$7,0,0,false,true)
+		ON CONFLICT (message_id) DO NOTHING`,
+		it.MessageID, it.AccountID, it.BatchRef, it.ProviderRef, it.MSISDN, it.SubmittedAt, it.SubmittedAt.Add(ExpireAfter))
+	if err != nil {
+		return fmt.Errorf("dlr: ensure expiry: %w", err)
+	}
+	return nil
+}
+
 // Forget implements messaging.DLRScheduler.
 func (s *Service) Forget(ctx context.Context, tx pgx.Tx, messageIDs []string) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM dlr_polls WHERE message_id = ANY($1::uuid[])`, messageIDs); err != nil {
@@ -255,17 +268,17 @@ func (s *Service) expire(ctx context.Context) error {
 	rows.Close()
 	for _, r := range due {
 		err := db.WithTx(ctx, s.DB, func(tx pgx.Tx) error {
-			var st string
-			if err := tx.QueryRow(ctx, `SELECT status FROM messages WHERE id = $1`, r.msg).Scan(&st); err != nil && !db.IsNotFound(err) {
+			amb, err := s.isAmbiguous(ctx, tx, r.msg)
+			if err != nil {
 				return err
 			}
-			if providers.Status(st) == providers.StatusAmbiguous {
+			if amb {
 				// An operator decides AMBIGUOUS messages; expiry would charge
 				// for a send that may never have happened. Stop polling only.
 				_, err := tx.Exec(ctx, `DELETE FROM dlr_polls WHERE message_id = $1`, r.msg)
 				return err
 			}
-			_, _, err := s.Messages.ApplyProviderStatus(ctx, tx, r.acc, providers.StatusUpdate{MessageID: r.msg,
+			_, _, err = s.Messages.ApplyProviderStatus(ctx, tx, r.acc, providers.StatusUpdate{MessageID: r.msg,
 				Status: providers.StatusExpired, RawCode: "dlr.expired", OccurredAt: s.now()}, "dlr.expiry")
 			if err != nil && !errors.Is(err, messaging.ErrTooEarly) {
 				return err
@@ -278,6 +291,15 @@ func (s *Service) expire(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (s *Service) isAmbiguous(ctx context.Context, tx pgx.Tx, messageID string) (bool, error) {
+	var st string
+	err := tx.QueryRow(ctx, `SELECT status FROM messages WHERE id = $1`, messageID).Scan(&st)
+	if db.IsNotFound(err) {
+		return false, nil
+	}
+	return providers.Status(st) == providers.StatusAmbiguous, err
 }
 
 func (s *Service) pollAccount(ctx context.Context, accID string) error {
@@ -383,6 +405,22 @@ func (s *Service) apply(ctx context.Context, accID string, claimed []pollRow, up
 				if u.NotFound {
 					notFound = r.notFound + 1
 					if notFound >= NotFoundLimit {
+						amb, err := s.isAmbiguous(ctx, tx, r.messageID)
+						if err != nil {
+							return err
+						}
+						if amb {
+							// The provider has no record of a message whose send is
+							// uncertain: strong evidence it never left, so never
+							// charge it as UNKNOWN. Stop polling; an operator
+							// resolves it (the admin AMBIGUOUS queue).
+							s.Log.WarnContext(ctx, "AMBIGUOUS message unknown to the provider; resolve as failed",
+								"message", r.messageID, "account", accID)
+							if _, err := tx.Exec(ctx, `DELETE FROM dlr_polls WHERE message_id = $1`, r.messageID); err != nil {
+								return err
+							}
+							continue
+						}
 						u = providers.StatusUpdate{MessageID: r.messageID, Status: providers.StatusUnknown,
 							RawCode: u.RawCode, OccurredAt: s.now()}
 					}

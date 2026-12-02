@@ -10,7 +10,8 @@
 خودکار جای آن را می‌گیرد. همه تصمیم‌هایی که بدون پرسیدن گرفته شد در بخش «تصمیم‌ها» آمده است.
 
 `make check` و `TEST_DATABASE_URL=postgres://localhost:5432/postgres?sslmode=disable make test-integration`
-هر دو سبز هستند. باینری‌های واقعی هم در dev امتحان شدند (ارسال ← SUBMITTED ← DELIVERED، کسر درست از کیف پول).
+هر دو سبز هستند (با `-race` هم). یک بازبینی مستقل کد پول و چرخه عمر پیام ۵ اشکال پیدا کرد که همه رفع
+شدند و تست رگرسیون دارند. باینری‌های واقعی هم در dev امتحان شدند (ارسال ← SUBMITTED ← DELIVERED، کسر درست از کیف پول).
 
 ## What is built
 
@@ -70,8 +71,9 @@ Intake
   at claim time** (a queued bulk message outside the window is deferred again).
 - Daily limit (`DailyMessageLimit`): counted per Tehran calendar day of intake, live only,
   canceled messages still count. `MaxTPS`: a per-tenant pacing slot (`tenant_send_pacing`)
-  spreads submit jobs of immediate live non-OTP sends; OTP and scheduled/deferred sends are not
-  paced.
+  spreads submit jobs (100 messages each) of immediate live non-OTP sends and stamps each paced
+  message's `not_before`; OTP and scheduled/deferred sends are not paced. A job claims messages
+  whose `not_before` is at most 30s ahead (`ClaimSkew`, DB vs. app clock skew).
 - Default sender: OTP → tenant's default `otp` line, else `service`; sms/p2p → `service`.
 - Idempotency-Key is stored on `message_requests` (unique per API key, **no 24h expiry**), so
   the key and the request commit atomically; replay returns the stored response with
@@ -100,12 +102,15 @@ Submit / routing
   status).
 - Breakers (`routing_circuits`): account-blocked → 5 min; permanent route-scoped
   (sender_line/template/capability) → 30 min; 5 consecutive transient account failures → 1 min.
-  Open past `open_until` = half-open (traffic allowed; success closes). Deleted/disabled accounts
-  fail over without a breaker. Admin can reset a breaker.
+  Open past `open_until` = half-open (traffic allowed; success closes). `routing_circuits` is the
+  only source routing reads; `provideraccounts` `Circuit` is a mirror for the panel. A breaker opened
+  by a call is not closed by recipients accepted in the same call. Deleted/disabled accounts fail
+  over without a breaker. Admin can reset a breaker.
 - Routing rules may only reorder (or with `exclusive`, restrict) a line's accounts; weights are
   not implemented (ordered preference only).
 - Sweeper: SUBMITTING > 10 min → AMBIGUOUS (`messaging.stuck_submitting`); waiting messages
-  > 30 min past their time → new job, or failover when their account is unusable.
+  > 30 min past their time (`not_before`, else last status change) → new jobs of ≤100, or failover
+  when their account is unusable.
 
 DLR / inbound / webhooks
 - Poll schedule after submit: 15s, 1m, 3m, 10m, 30m, 2h, 6h, 24h, 48h (OTP: 5s, 15s, 30s, 1m,

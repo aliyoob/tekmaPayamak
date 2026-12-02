@@ -87,11 +87,15 @@ func (p *Planner) Plan(ctx context.Context, q db.Querier, req Query) ([]Candidat
 				c.TemplateRef = ref
 			}
 		}
-		c.Degraded = rec.Circuit == provideraccounts.CircuitOpen
-		if p.Circuits != nil && !c.Degraded {
+		// routing_circuits is authoritative (it has the cooldown and half-open
+		// state); the account's stored Circuit is only a mirror for the admin
+		// panel and would keep an account degraded after its cooldown.
+		if p.Circuits != nil {
 			if c.Degraded, err = p.degraded(ctx, q, id, req, c.TemplateRef != ""); err != nil {
 				return nil, err
 			}
+		} else {
+			c.Degraded = rec.Circuit == provideraccounts.CircuitOpen
 		}
 		switch {
 		case c.Degraded:
