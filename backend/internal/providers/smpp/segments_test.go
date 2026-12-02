@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -80,6 +81,41 @@ func TestThrottledLaterSegmentIsResent(t *testing.T) {
 	eventually(t, 3*time.Second, "delivered", func() bool {
 		return sink.final()[req.Recipients[0].MessageID] == providers.StatusDelivered
 	})
+}
+
+// TestConcurrentCallsNeverSplitMessages: several Submit calls share the
+// account's rate; later segments must not starve behind other calls'
+// first segments (they would end half-sent, AMBIGUOUS).
+func TestConcurrentCallsNeverSplitMessages(t *testing.T) {
+	sim := startSim(t, smscsim.Config{})
+	opts := fastOpts()
+	opts.ContinuationBudget = time.Second
+	a := newTestAdapter(t, sim, map[string]any{"tps": 200, "windowSize": 50}, nil, &testSink{}, opts)
+	waitBound(t, a)
+	body := string([]rune(persianLong)[:100]) // 2 parts
+	var wg sync.WaitGroup
+	results := make([]providers.SubmitResult, 4)
+	for i := range results {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req := providers.SubmitRequest{Kind: providers.SubmitBroadcast, Sender: "3000", Body: body, Recipients: recipients(100, "")}
+			res, err := a.Submit(context.Background(), req) // 800 parts at 200/s ≈ 4s, budget 1s
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			results[i] = res
+		}()
+	}
+	wg.Wait()
+	for _, res := range results {
+		for _, r := range res.Results {
+			if r.Outcome != providers.OutcomeAccepted {
+				t.Fatalf("%+v %+v", r, r.Err)
+			}
+		}
+	}
 }
 
 func TestCancelStopsNewRecipientsOnly(t *testing.T) {
@@ -200,6 +236,7 @@ func TestStatusHandlerAndRebind(t *testing.T) {
 
 func TestRateControl(t *testing.T) {
 	r := newRateControl(100)
+	defer r.close()
 	now := time.Now()
 	if r.paused(now) != 0 {
 		t.Fatal("paused at start")

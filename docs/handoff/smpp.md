@@ -60,7 +60,10 @@ Branch `claude/smpp-connector-e09583`. Owner of `internal/providers/smpp/**`,
    up to every bind's window). Folding follows `providers.RecipientResult`: first segment
    refused/not sent → that outcome, nothing more sent; all accepted → Accepted; a later
    segment refused/unanswered → Ambiguous (`smpp.partial` / `smpp.no_response`). A
-   throttled later segment is resent up to 3 times first. The segment rows of a partial
+   throttled later segment is resent up to 3 times first. The account's token bucket
+   has two priorities: later segments of a started message always get the next token
+   before the first segment of a new one, so concurrent submit jobs never leave a
+   message half-sent because its continuation starved (30s budget per continuation). The segment rows of a partial
    message record the missing segments as UNDELIVERED, so the receipt of the accepted
    ones settles the AMBIGUOUS message as UNDELIVERED (it cannot arrive whole).
 4. **Mapping persisted before Submit returns** (`smpp_messages`, `smpp_segments`,
@@ -98,9 +101,10 @@ Branch `claude/smpp-connector-e09583`. Owner of `internal/providers/smpp/**`,
    `source_addr` is the sender line as given. `registered_delivery = 1`.
    `validity_period` = relative `YYMMDDhhmmss000R` from `SubmitRequest.ValidityPeriod`.
 10. **Capabilities:** Broadcast + P2P (no templates: `SubmitTemplate*` → `CodeUnsupportedKind`,
-    failover), `PushDLR`, `Inbound`; `MaxTotalParts = max(10, 10 × tps)` (≤ 5000),
-    `MaxRecipientsPerCall = min(that, 1000)` — a call takes ~10s at the configured TPS,
-    well inside `WORKER_SOFT_STOP_TIMEOUT`.
+    failover), `PushDLR`, `Inbound`; `MaxTotalParts = max(10, 5 × tps)` (≤ 5000),
+    `MaxRecipientsPerCall = min(that, 1000)` — a call is ~5s of the configured TPS, so
+    the account's few concurrent submit jobs stay well inside `WORKER_SOFT_STOP_TIMEOUT`
+    (a cancelled call hands its unsent recipients back as Retry anyway).
 11. **Plain pgx instead of sqlc** for the store: five tables, array batches (`unnest`),
     an advisory lock; ids are `text` (no cross-module FKs; never fail to persist an id).
 12. **Single gateway instance.** Binds are not leader-elected across gateway processes
@@ -183,13 +187,16 @@ Measured on the dev machine (Apple M-series, local PostgreSQL 14, 4 pool connect
 
 | Run | Store | Duration | submit_sm/s | Messages | Lost receipts |
 |---|---|---|---|---|---|
-| `make test` (tps 1000) | memory | 5.7s | 1007 | 4 800 | 0 |
-| `make test-integration` (tps 1000) | Postgres | 10.5s | 1003 | 8 800 | 0 |
-| `SMPP_LOAD_TPS=5000 SMPP_LOAD_SECONDS=15` | memory | 15.1s | 5017 | 63 200 | 0 |
-| `SMPP_LOAD_TPS=5000 SMPP_LOAD_SECONDS=15` | Postgres | 15.1s | 5001 | 63 000 | 0 |
+| `make test` (tps 1000) | memory | 5.8s | 1006 | 4 900 | 0 |
+| `make test-integration` (tps 1000) | Postgres | 10.7s | 997 | 8 900 | 0 |
+| `SMPP_LOAD_TPS=5000 SMPP_LOAD_SECONDS=15` | memory | 15.2s | 5012 | 63 400 | 0 |
+| `SMPP_LOAD_TPS=5000 SMPP_LOAD_SECONDS=15` | Postgres | 15.2s | 4883 | 61 700 | 0 |
 
-The rate is the configured TPS in every run (the limiter, not the adapter, is the cap);
-the receipt backlog drained within 0.5–1.5s after the load stopped.
+At 1000 TPS the rate is the configured cap (the limiter, not the adapter, limits); at
+5000 TPS Postgres with 4 test connections starts to be the bottleneck (4883/s, and the
+receipt backlog took 5.9s to drain after the load stopped instead of 0.5s in memory).
+`TestConcurrentCallsNeverSplitMessages` covers 4 concurrent calls of 2-part messages at
+a low TPS: no message is left half-sent.
 
 ## Running locally
 

@@ -54,6 +54,10 @@ type Options struct {
 	EnquireLink time.Duration
 	// MaxCallParts caps Capabilities.MaxTotalParts (default 5000).
 	MaxCallParts int
+	// ContinuationBudget bounds sending one later segment of a message
+	// whose first segment already left (limiter, bind wait, response;
+	// default 30s, below WORKER_SOFT_STOP_TIMEOUT).
+	ContinuationBudget time.Duration
 }
 
 func (o Options) withDefaults() Options {
@@ -72,6 +76,7 @@ func (o Options) withDefaults() Options {
 	def(&o.UnbindTimeout, 2*time.Second)
 	def(&o.ReceiptWait, 30*time.Second)
 	def(&o.UnmatchedGrace, 2*time.Second)
+	def(&o.ContinuationBudget, 30*time.Second)
 	if o.DeliverConcurrency <= 0 {
 		o.DeliverConcurrency = 512
 	}
@@ -205,11 +210,12 @@ func (a *Adapter) Kind() providers.Kind { return providers.KindSMPP }
 // AccountID returns the provider account id.
 func (a *Adapter) AccountID() string { return a.accountID }
 
-// Capabilities implements providers.SMSProvider. A call is sized to take
-// about ten seconds at the configured TPS (at least one maximal message),
-// so a soft stop never cuts a call short.
+// Capabilities implements providers.SMSProvider. A call is sized to about
+// five seconds of the configured TPS (at least one maximal message), so the
+// account's few concurrent submit jobs each finish well inside the soft
+// stop; a cancelled call hands its unsent recipients back anyway.
 func (a *Adapter) Capabilities() providers.Capabilities {
-	parts := min(max(smsparts.MaxParts, a.cfg.TPS*10), a.opts.MaxCallParts)
+	parts := min(max(smsparts.MaxParts, a.cfg.TPS*5), a.opts.MaxCallParts)
 	return providers.Capabilities{
 		Broadcast:            true,
 		P2P:                  true,
@@ -471,12 +477,6 @@ type recipientOutcome struct {
 // segments of the same message went out.
 const maxSegmentRetries = 3
 
-// continuationBudget bounds sending one later segment of a message whose
-// first segment already left (limiter wait, bind wait, response). A call
-// is sized to ~10s at the configured TPS; this leaves room for a throttle
-// that cut the rate, and stays below WORKER_SOFT_STOP_TIMEOUT (45s).
-const continuationBudget = 30 * time.Second
-
 // sendRecipient sends one recipient's segments in order and folds their
 // outcomes (providers.RecipientResult rules):
 //   - the first segment refused or not sent → that segment's outcome
@@ -506,7 +506,7 @@ func (a *Adapter) sendRecipient(ctx context.Context, p segmentPlan) recipientOut
 		sctx := ctx
 		var cancel context.CancelFunc = func() {}
 		if k > 0 {
-			sctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), continuationBudget)
+			sctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), a.opts.ContinuationBudget)
 		} else {
 			if d := a.rate.paused(a.clock.Now()); d > 0 {
 				out.outcome, out.err = providers.OutcomeRetry, throttledError(d)
@@ -768,6 +768,7 @@ func (a *Adapter) Close(ctx context.Context) error {
 		}
 	}
 	a.cancel()
+	a.rate.close()
 	done := make(chan struct{})
 	go func() {
 		a.loops.Wait()
