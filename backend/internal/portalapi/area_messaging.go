@@ -18,6 +18,7 @@ import (
 	"tekmapayamak/internal/inbound"
 	"tekmapayamak/internal/lines"
 	"tekmapayamak/internal/messaging"
+	"tekmapayamak/internal/payments"
 	"tekmapayamak/internal/platform/db"
 	"tekmapayamak/internal/platform/httpx"
 	"tekmapayamak/internal/support"
@@ -38,6 +39,9 @@ type messagingArea struct {
 	contacts  *contacts.Service
 	tickets   *support.Service
 	requests  *lines.RequestService
+	// wallet reads the balance with the top-up bounds and the low-balance
+	// flag (the kyc agent's payments service); nil falls back to ledger.
+	wallet func(ctx context.Context, tenantID string) (payments.WalletInfo, error)
 }
 
 // tenantRecords is the optional part of tenant.Directory that reads the
@@ -58,6 +62,9 @@ func newMessagingArea(s *Server, a *app.App) (*messagingArea, error) {
 		m.templates = t
 	} else {
 		m.templates = templates.NewService(a.DB, s.clock)
+	}
+	if ks := a.KYC(); ks != nil && ks.Payments != nil {
+		m.wallet = ks.Payments.Wallet
 	}
 	if cs := a.Contacts(); cs != nil {
 		m.contacts, m.tickets, m.requests = cs.Contacts, cs.Tickets, cs.LineRequests
