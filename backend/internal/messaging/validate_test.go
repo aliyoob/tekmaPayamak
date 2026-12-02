@@ -90,3 +90,12 @@ func TestPrepare(t *testing.T) {
 		t.Fatal("empty p2p body accepted")
 	}
 }
+
+func TestCanonicalPrefix(t *testing.T) {
+	for in, want := range map[string]string{"0912": "98912", "+98912": "98912", "۰۹۱۲": "98912", "912": "98912",
+		"00989": "989", "09121234567": "989121234567", "": ""} {
+		if got := canonicalPrefix(in); got != want {
+			t.Errorf("canonicalPrefix(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

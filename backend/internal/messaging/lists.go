@@ -9,6 +9,7 @@ import (
 
 	"tekmapayamak/internal/platform/db"
 	"tekmapayamak/internal/platform/ids"
+	"tekmapayamak/internal/platform/jalali"
 	"tekmapayamak/internal/platform/msisdn"
 )
 
@@ -84,11 +85,7 @@ func (s *Service) RemoveBlacklist(ctx context.Context, q db.Querier, raw string)
 // ListBlacklist pages the blacklist by number; prefix filters by a
 // canonical-number prefix.
 func (s *Service) ListBlacklist(ctx context.Context, q db.Querier, prefix string, p Page) ([]BlacklistEntry, string, error) {
-	if prefix != "" {
-		if n, err := msisdn.Normalize(prefix); err == nil {
-			prefix = n
-		}
-	}
+	prefix = canonicalPrefix(prefix)
 	rows, err := q.Query(ctx, `SELECT msisdn, coalesce(reason, ''), source, coalesce(created_by::text, ''), created_at
 		FROM blacklist WHERE msisdn > $1 AND ($2 = '' OR msisdn LIKE $2 || '%') ORDER BY msisdn LIMIT $3`,
 		p.Cursor, prefix, p.limit()+1)
@@ -332,6 +329,35 @@ func (s *Service) LastSenderTenant(ctx context.Context, q db.Querier, line, numb
 		return "", fmt.Errorf("messaging: last sender: %w", err)
 	}
 	return t, nil
+}
+
+// canonicalPrefix turns a partial number typed in any usual form ("0912",
+// "+98912", "۰۹۱۲", "912") into a prefix of the canonical "98…" form.
+func canonicalPrefix(p string) string {
+	if p == "" {
+		return ""
+	}
+	if n, err := msisdn.Normalize(p); err == nil {
+		return n
+	}
+	var b strings.Builder
+	for _, r := range jalali.NormalizeDigits(p) {
+		if r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	d := b.String()
+	switch {
+	case strings.HasPrefix(d, "0098"):
+		return d[2:]
+	case strings.HasPrefix(d, "98"):
+		return d
+	case strings.HasPrefix(d, "0"):
+		return "98" + d[1:]
+	case strings.HasPrefix(d, "9"):
+		return "98" + d
+	}
+	return d
 }
 
 func nullUUID(s string) *string {

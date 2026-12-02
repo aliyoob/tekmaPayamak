@@ -311,7 +311,8 @@ func writeRule(ctx context.Context, q db.Querier, r Rule, insert bool) error {
 		_, err = q.Exec(ctx, `INSERT INTO routing_rules (`+ruleCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, args...)
 	} else {
 		_, err = q.Exec(ctx, `UPDATE routing_rules SET name=$2, priority=$3, tenant_id=$4, traffic_class=$5, operator=$6,
-			line_number=$7, account_ids=$8, exclusive=$9, enabled=$10, updated_at=$12 WHERE id=$1`, args...)
+			line_number=$7, account_ids=$8, exclusive=$9, enabled=$10, updated_at=$11 WHERE id=$1`,
+			append(args[:10:10], r.UpdatedAt)...)
 	}
 	if err != nil {
 		return fmt.Errorf("routing: write rule: %w", err)
