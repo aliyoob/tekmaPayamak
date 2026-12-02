@@ -1,0 +1,6 @@
+.next
+node_modules
+public/mockServiceWorker.js
+pnpm-lock.yaml
+# vendored shadcn/ui components, kept as the CLI writes them
+src/components/ui
