@@ -471,6 +471,12 @@ type recipientOutcome struct {
 // segments of the same message went out.
 const maxSegmentRetries = 3
 
+// continuationBudget bounds sending one later segment of a message whose
+// first segment already left (limiter wait, bind wait, response). A call
+// is sized to ~10s at the configured TPS; this leaves room for a throttle
+// that cut the rate, and stays below WORKER_SOFT_STOP_TIMEOUT (45s).
+const continuationBudget = 30 * time.Second
+
 // sendRecipient sends one recipient's segments in order and folds their
 // outcomes (providers.RecipientResult rules):
 //   - the first segment refused or not sent → that segment's outcome
@@ -500,7 +506,7 @@ func (a *Adapter) sendRecipient(ctx context.Context, p segmentPlan) recipientOut
 		sctx := ctx
 		var cancel context.CancelFunc = func() {}
 		if k > 0 {
-			sctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), a.opts.BindWait+a.opts.ResponseTimeout)
+			sctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), continuationBudget)
 		} else {
 			if d := a.rate.paused(a.clock.Now()); d > 0 {
 				out.outcome, out.err = providers.OutcomeRetry, throttledError(d)

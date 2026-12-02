@@ -364,6 +364,10 @@ func dialBind(ctx context.Context, cfg Config, secret string, r role, timeout ti
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("smpp: dial: %w", err)
 	}
+	// The bind exchange below uses conn deadlines; closing the connection
+	// when ctx ends (adapter Close) aborts it at once.
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	req := pdu.NewBindRequest(r.bindingType())
 	req.SystemID = cfg.SystemID
 	req.Password = secret
