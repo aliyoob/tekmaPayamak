@@ -352,13 +352,11 @@ function LineRequestBody({ r }: { r: LineRequest }) {
             )}
           </span>
         }
-        description={
-          <span>
-            مشتری: <TenantName id={r.tenantId} />
-          </span>
-        }
         meta={
           <>
+            <span className="text-sm">
+              مشتری: <TenantName id={r.tenantId} />
+            </span>
             <LineRequestStatusBadge status={r.status} />
             <span className="text-xs text-muted-foreground">
               ثبت: <DateTime value={r.createdAt} /> · آخرین تغییر: <DateTime value={r.updatedAt} relative />

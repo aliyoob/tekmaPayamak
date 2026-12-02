@@ -15,9 +15,13 @@ export function LineRequestStatusBadge({ status }: { status: LineRequestStatus }
   return <StatusBadge tone={lineRequestStatusTone[status]}>{lineRequestStatusLabel[status]}</StatusBadge>;
 }
 
-/** «#۱۰۴۲» */
-export function ticketNumber(n: number) {
-  return `#${toPersianDigits(n)}`;
+/** «#۱۰۴۲», kept left-to-right so the sign stays before the number in RTL text. */
+export function TicketNumber({ n, className }: { n: number; className?: string }) {
+  return (
+    <span dir="ltr" className={cn('tabular-nums', className)}>
+      #{toPersianDigits(n)}
+    </span>
+  );
 }
 
 /** How long something has been waiting, colored by urgency (calm → warning at 4h → late at 24h). */

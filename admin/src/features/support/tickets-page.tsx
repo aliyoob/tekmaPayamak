@@ -16,7 +16,7 @@ import { useNow } from '@/hooks/use-now';
 import { useUrlFilters } from '@/hooks/use-url-filters';
 import { optionsOf } from '@/lib/labels';
 import { ticketCategoryLabel, ticketStatusLabel } from '@/lib/labels-support';
-import { TicketStatusBadge, ticketNumber, WaitingTime } from './common';
+import { TicketNumber, TicketStatusBadge, WaitingTime } from './common';
 
 function columns(now: number): ColumnDef<Ticket>[] {
   return [
@@ -25,7 +25,7 @@ function columns(now: number): ColumnDef<Ticket>[] {
       cell: ({ row: { original: t } }) => (
         <div className="flex min-w-0 flex-col">
           <Link href={`/tickets/${t.id}`} className="font-medium text-primary hover:underline">
-            <span className="tabular-nums">{ticketNumber(t.number)}</span> <span dir="auto">{t.subject}</span>
+            <TicketNumber n={t.number} /> <span dir="auto">{t.subject}</span>
           </Link>
           <span className="text-xs text-muted-foreground">{ticketCategoryLabel[t.category]}</span>
         </div>

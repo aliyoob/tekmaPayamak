@@ -39,7 +39,7 @@ import { toPersianDigits } from '@/lib/format';
 import { ticketCategoryLabel, ticketStatusHint, ticketStatusLabel } from '@/lib/labels-support';
 import { cn } from '@/lib/utils';
 import { AttachmentList, AttachmentPicker, useAttachmentUploads } from './attachments';
-import { TicketStatusBadge, ticketNumber, WaitingTime } from './common';
+import { TicketNumber, TicketStatusBadge, WaitingTime } from './common';
 
 const MAX_BODY = 5000;
 
@@ -180,10 +180,10 @@ function TicketBody({ ticket: t }: { ticket: TicketDetail }) {
   return (
     <>
       <PageHeader
-        breadcrumbs={[{ label: 'تیکت‌های مشتریان', href: '/tickets' }, { label: `تیکت ${ticketNumber(t.number)}` }]}
+        breadcrumbs={[{ label: 'تیکت‌های مشتریان', href: '/tickets' }, { label: `تیکت ${toPersianDigits(t.number)}` }]}
         title={
           <span className="flex flex-wrap items-baseline gap-2">
-            <span className="text-muted-foreground tabular-nums">{ticketNumber(t.number)}</span>
+            <TicketNumber n={t.number} className="text-muted-foreground" />
             <span dir="auto">{t.subject}</span>
           </span>
         }
