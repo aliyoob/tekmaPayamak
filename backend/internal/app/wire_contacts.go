@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync"
 
 	"github.com/go-chi/chi/v5"
@@ -95,5 +96,8 @@ func (a *App) wireContacts(_ context.Context) error {
 
 	admin := &supportadmin.Server{Tickets: tickets, Requests: requests, Log: a.Log}
 	a.AddAdminRoutes("support", func(r chi.Router) { admin.Mount(r) })
+	// Staff attachments are multipart uploads of up to 10 MB: the Admin API
+	// gate lets this route exceed the 1 MiB JSON limit.
+	a.AddAdminUploadRoute(http.MethodPost, "/support/attachments")
 	return nil
 }

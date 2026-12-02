@@ -54,6 +54,10 @@ func TestWireContacts(t *testing.T) {
 	if mount == nil {
 		t.Fatal("support admin routes not mounted")
 	}
+	uploads := a.AdminUploadRoutes()
+	if len(uploads) != 1 || !uploads[0].Matches(http.MethodPost, "/support/attachments") {
+		t.Fatalf("upload routes = %+v", uploads)
+	}
 	tn := ids.NewString()
 	if _, err := a.DB.Exec(ctx, `INSERT INTO tenants (id, name, type, contact_mobile, created_at, updated_at)
 		VALUES ($1, 'acme', 'company', '989120000000', now(), now())`, tn); err != nil {
