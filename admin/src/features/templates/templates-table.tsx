@@ -225,7 +225,7 @@ export function TemplatesPage() {
       />
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center" role="search">
         <Select value={status || 'all'} onValueChange={(v) => filters.set({ status: v === 'all' ? '' : v })}>
-          <SelectTrigger className="sm:w-48" aria-label="وضعیت">
+          <SelectTrigger className="w-full sm:w-48" aria-label="وضعیت">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

@@ -148,7 +148,7 @@ export function TenantsList() {
           </InputGroupAddon>
         </InputGroup>
         <Select value={status || 'all'} onValueChange={(v) => filters.set({ status: v === 'all' ? '' : v })}>
-          <SelectTrigger className="sm:w-48" aria-label="وضعیت">
+          <SelectTrigger className="w-full sm:w-48" aria-label="وضعیت">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -161,7 +161,7 @@ export function TenantsList() {
           </SelectContent>
         </Select>
         <Select value={kycStatus || 'all'} onValueChange={(v) => filters.set({ kycStatus: v === 'all' ? '' : v })}>
-          <SelectTrigger className="sm:w-48" aria-label="وضعیت احراز هویت">
+          <SelectTrigger className="w-full sm:w-48" aria-label="وضعیت احراز هویت">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

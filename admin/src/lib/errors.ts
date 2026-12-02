@@ -34,7 +34,9 @@ export const problemMessages: Record<string, string> = {
   invalid_current_password: 'رمز عبور فعلی نادرست است.',
   weak_password: 'رمز عبور جدید ضعیف است. رمزی طولانی‌تر و غیرقابل‌حدس انتخاب کنید.',
   password_reused: 'این رمز عبور قبلاً استفاده شده است. رمز دیگری انتخاب کنید.',
+  csrf_failed: 'نشست امنیتی نامعتبر است. صفحه را بازخوانی کنید.',
   csrf_invalid: 'نشست امنیتی نامعتبر است. صفحه را بازخوانی کنید.',
+  method_not_allowed: 'این عملیات روی این نشانی پشتیبانی نمی‌شود.',
 
   // admins
   admin_exists: 'ادمینی با این ایمیل یا موبایل وجود دارد.',
@@ -77,6 +79,7 @@ export const problemMessages: Record<string, string> = {
   insufficient_funds: 'موجودی قابل استفاده برای این کسر کافی نیست؛ درخواست در انتظار باقی ماند.',
 
   // prices
+  price_list_exists: 'تعرفه‌ای با این نام وجود دارد.',
   default_required: 'همیشه یک تعرفه پیش‌فرض لازم است؛ ابتدا تعرفه دیگری را پیش‌فرض کنید.',
   effective_from_in_past: 'تاریخ شروع اعتبار نمی‌تواند در گذشته باشد.',
   duplicate_price_item: 'هر ترکیب کانال، اپراتور، زبان و کلاس خط فقط یک بار مجاز است.',
@@ -101,6 +104,9 @@ const fieldErrorMessages: Record<string, string> = {
   invalid_email: 'ایمیل نامعتبر است.',
   duplicate: 'مقدار تکراری است.',
   not_allowed: 'این مقدار مجاز نیست.',
+  too_few_items: 'تعداد موارد کمتر از حد مجاز است.',
+  too_many_items: 'تعداد موارد بیشتر از حد مجاز است.',
+  duplicate_items: 'موارد تکراری مجاز نیست.',
   empty_body: 'بدنه درخواست خالی است.',
   malformed_json: 'بدنه درخواست JSON معتبر نیست.',
   not_single: 'بدنه درخواست باید فقط یک مقدار JSON باشد.',

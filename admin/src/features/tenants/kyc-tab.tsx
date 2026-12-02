@@ -19,6 +19,7 @@ import { ConfirmDialog, DecisionDialog } from '@/components/common/dialogs';
 import { Can, ErrorAlert } from '@/components/common/feedback';
 import { DateTime, DetailGrid, DetailItem, StatusBadge } from '@/components/common/values';
 import { DataTable } from '@/components/data-table/data-table';
+import { FileInput, type FileInputHandle } from '@/components/forms/file-input';
 import { FormField } from '@/components/forms/form-field';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -38,7 +39,7 @@ const ACCEPT = ['image/jpeg', 'image/png', 'application/pdf'];
 
 function UploadForm({ tenant }: { tenant: Tenant }) {
   const queryClient = useQueryClient();
-  const fileRef = useRef<HTMLInputElement>(null);
+  const fileRef = useRef<FileInputHandle>(null);
   const [file, setFile] = useState<File | null>(null);
   const [type, setType] = useState<KycDocumentType | ''>('');
   const [note, setNote] = useState('');
@@ -73,7 +74,7 @@ function UploadForm({ tenant }: { tenant: Tenant }) {
               setFile(null);
               setType('');
               setNote('');
-              if (fileRef.current) fileRef.current.value = '';
+              fileRef.current?.clear();
               void queryClient.invalidateQueries({ queryKey: getListKycDocumentsQueryKey(tenant.id) });
               void queryClient.invalidateQueries({ queryKey: getGetTenantQueryKey(tenant.id) });
             },
@@ -82,7 +83,7 @@ function UploadForm({ tenant }: { tenant: Tenant }) {
       }}
     >
       <FormField label="فایل مدرک" htmlFor={ids.file} description="JPEG، PNG یا PDF تا ۱۰ مگابایت" required>
-        <Input ref={fileRef} id={ids.file} type="file" accept={ACCEPT.join(',')} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        <FileInput ref={fileRef} id={ids.file} accept={ACCEPT.join(',')} onChange={setFile} />
       </FormField>
       <FormField label="نوع مدرک" htmlFor={ids.type} required>
         <Select value={type} onValueChange={(v) => setType(v as KycDocumentType)}>

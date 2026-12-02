@@ -33,15 +33,15 @@ import { roleLabel } from '@/lib/labels';
 import { cn } from '@/lib/utils';
 import { isActive, visibleNav } from './nav';
 
-function Brand() {
+function Brand({ compact }: { compact?: boolean }) {
   return (
-    <Link href="/" className="flex items-center gap-2 px-2 font-bold">
+    <Link href="/" className="flex items-center gap-2 px-2 font-bold whitespace-nowrap">
       <span className="grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground" aria-hidden>
         ت
       </span>
       <span className="flex flex-col leading-tight">
         <span>تکما پیامک</span>
-        <span className="text-xs font-normal text-muted-foreground">پنل مدیریت</span>
+        {!compact && <span className="text-xs font-normal text-muted-foreground">پنل مدیریت</span>}
       </span>
     </Link>
   );
@@ -245,7 +245,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <MenuIcon />
           </Button>
           <div className="lg:hidden">
-            <Brand />
+            <Brand compact />
           </div>
           <div className="flex-1" />
           <MockBadge />

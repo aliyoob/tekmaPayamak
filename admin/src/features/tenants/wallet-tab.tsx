@@ -88,7 +88,7 @@ function HoldsSection({ tenantId }: { tenantId: string }) {
   return (
     <div className="flex flex-col gap-3">
       <Select value={status || 'all'} onValueChange={(v) => setStatus(v === 'all' ? '' : (v as HoldStatus))}>
-        <SelectTrigger className="sm:w-40" aria-label="وضعیت رزرو">
+        <SelectTrigger className="w-full sm:w-40" aria-label="وضعیت رزرو">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

@@ -76,7 +76,7 @@ export function Phone({ value, className }: { value: string | null | undefined; 
 /** Latin, left-to-right technical value (ids, prefixes, URLs, line numbers). */
 export function Mono({ children, className, ...props }: React.ComponentProps<'span'>) {
   return (
-    <span dir="ltr" className={cn('font-mono text-[0.85em] break-all', className)} {...props}>
+    <span dir="ltr" className={cn('font-mono text-[0.85em] [overflow-wrap:anywhere]', className)} {...props}>
       {children}
     </span>
   );

@@ -200,7 +200,7 @@ export function AuditPage() {
           </InputGroupAddon>
         </InputGroup>
         <Select value={filters.get('entityType') || 'all'} onValueChange={(v) => filters.set({ entityType: v === 'all' ? '' : v })}>
-          <SelectTrigger className="sm:w-44" aria-label="نوع موجودیت">
+          <SelectTrigger className="w-full sm:w-44" aria-label="نوع موجودیت">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -226,7 +226,7 @@ export function AuditPage() {
         </InputGroup>
         {can('admins.read') && (
           <Select value={filters.get('actorId') || 'all'} onValueChange={(v) => filters.set({ actorId: v === 'all' ? '' : v })}>
-            <SelectTrigger className="sm:w-48" aria-label="انجام‌دهنده">
+            <SelectTrigger className="w-full sm:w-48" aria-label="انجام‌دهنده">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

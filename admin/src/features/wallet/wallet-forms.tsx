@@ -3,7 +3,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { PaperclipIcon, XIcon } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -18,6 +18,7 @@ import {
 import type { StoredFile, TopupMethod } from '@/api/core/model';
 import { ErrorAlert } from '@/components/common/feedback';
 import { Money } from '@/components/common/values';
+import { FileInput } from '@/components/forms/file-input';
 import { FormField } from '@/components/forms/form-field';
 import { TomanInput } from '@/components/forms/inputs';
 import { TenantPicker } from '@/components/forms/tenant-picker';
@@ -67,7 +68,6 @@ function TopupForm({ tenantId, onDone }: { tenantId?: string; onDone: () => void
   const upload = useUploadTopupReceipt({ mutation: { meta: { inlineErrors: true } } });
   const [receipt, setReceipt] = useState<StoredFile | null>(null);
   const [unmatched, setUnmatched] = useState<ReturnType<typeof applyFieldErrors>>([]);
-  const fileRef = useRef<HTMLInputElement>(null);
   const ids = { tenant: useId(), amount: useId(), method: useId(), ref: useId(), note: useId(), file: useId() };
   const e = form.formState.errors;
 
@@ -161,18 +161,16 @@ function TopupForm({ tenantId, onDone }: { tenantId?: string; onDone: () => void
             </div>
           ) : (
             <div className="flex items-center gap-2">
-              <Input
-                ref={fileRef}
-                id={ids.file}
-                type="file"
-                accept="image/jpeg,image/png,application/pdf"
-                disabled={upload.isPending}
-                onChange={(ev) => {
-                  const f = ev.target.files?.[0];
-                  if (!f) return;
-                  upload.mutate({ data: { file: f } }, { onSuccess: setReceipt });
-                }}
-              />
+              <div className="flex-1">
+                <FileInput
+                  id={ids.file}
+                  accept="image/jpeg,image/png,application/pdf"
+                  disabled={upload.isPending}
+                  onChange={(f) => {
+                    if (f) upload.mutate({ data: { file: f } }, { onSuccess: setReceipt });
+                  }}
+                />
+              </div>
               {upload.isPending && <Spinner />}
             </div>
           )}

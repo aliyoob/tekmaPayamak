@@ -81,7 +81,7 @@ function LastCheck({ a }: { a: ProviderAccount }) {
         {a.lastCheck.egressIp && (
           <>
             {' '}
-            · IP خروجی <Mono>{a.lastCheck.egressIp}</Mono>
+            · IP خروجی <Mono className="whitespace-nowrap">{a.lastCheck.egressIp}</Mono>
           </>
         )}
       </span>

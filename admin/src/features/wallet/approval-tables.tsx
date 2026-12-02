@@ -37,7 +37,7 @@ import { CreateAdjustmentDialog, CreateTopupDialog, invalidateWallet } from './w
 function StatusFilter({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
     <Select value={value || 'all'} onValueChange={(v) => onChange(v === 'all' ? '' : v)}>
-      <SelectTrigger className="sm:w-44" aria-label="وضعیت">
+      <SelectTrigger className="w-full sm:w-44" aria-label="وضعیت">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>

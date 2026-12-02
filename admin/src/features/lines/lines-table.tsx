@@ -158,7 +158,7 @@ function FilterSelect<T extends string>({
 }) {
   return (
     <Select value={value || 'all'} onValueChange={(v) => onChange(v === 'all' ? '' : v)}>
-      <SelectTrigger className="sm:w-40" aria-label={label}>
+      <SelectTrigger className="w-full sm:w-40" aria-label={label}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -218,7 +218,7 @@ export function LinesPage() {
         <FilterSelect label="وضعیت" value={filters.get('status')} onChange={(v) => filters.set({ status: v })} labels={lineStatusLabel} />
         {allowed && (
           <Select value={filters.get('providerAccountId') || 'all'} onValueChange={(v) => filters.set({ providerAccountId: v === 'all' ? '' : v })}>
-            <SelectTrigger className="sm:w-48" aria-label="ارائه‌دهنده">
+            <SelectTrigger className="w-full sm:w-48" aria-label="ارائه‌دهنده">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

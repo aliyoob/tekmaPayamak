@@ -25,7 +25,7 @@ describe('apiFetch', () => {
     const s = loginAs('admin@tekma.dev');
     const body = { name: 'شرکت آزمون', type: 'company' as const, contactMobile: '09121234567' };
     const denied = await createTenant(body).catch((e: unknown) => e);
-    expect((denied as ApiError).code).toBe('csrf_invalid');
+    expect((denied as ApiError).code).toBe('csrf_failed');
     setCsrfToken(s.csrfToken);
     const t = await createTenant(body);
     expect(t.contactMobile).toBe('989121234567');

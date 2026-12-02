@@ -245,7 +245,7 @@ export function route<P extends PathParams = PathParams, B = undefined>(
       return problem(401, 'unauthorized');
     }
     if (method !== 'get' && request.headers.get('X-CSRF-Token') !== s.csrfToken) {
-      return problem(403, 'csrf_invalid', { detail: 'missing or stale X-CSRF-Token' });
+      return problem(403, 'csrf_failed', { detail: 'send X-CSRF-Token from /auth/me' });
     }
     const isAuthPath = path.startsWith('/auth/');
     if (!isAuthPath && admin.mustChangePassword) {

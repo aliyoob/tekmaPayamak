@@ -51,9 +51,9 @@ export function getCsrfToken() {
 }
 
 /**
- * Problem codes that mean "the CSRF header was missing or stale". The spec
- * does not name one yet (see docs/handoff/admin.md), so accept the likely
- * spellings and retry once after refreshing the token from /auth/me.
+ * Problem codes that mean "the CSRF header was missing or stale": core
+ * answers 403 `csrf_failed` (not yet in core.yaml, see docs/handoff/admin.md).
+ * Retry once after refreshing the token from /auth/me.
  */
 const CSRF_CODES = new Set(['csrf_invalid', 'csrf_failed', 'invalid_csrf_token', 'csrf_token_invalid']);
 
