@@ -22,7 +22,17 @@ DB_URL_OK    := $(shell printf '%s' "$(DATABASE_URL)" | grep -Eq '^postgres(ql)?
 DB_NAME      := $(if $(DB_URL_OK),$(shell printf '%s' "$(DATABASE_URL)" | sed -E 's|^[a-z]+://[^/?]*/?||; s|[?].*$$||'))
 DB_ADMIN_URL := $(if $(DB_URL_OK),$(shell printf '%s' "$(DATABASE_URL)" | sed -E 's|^([a-z]+://[^/?]*)/?[^?]*|\1/postgres|; s/([?&])pool_[a-z_]+=[^&]*/\1/g; s/&&+/\&/g; s/[?]&/?/; s/[?&]$$//'))
 
-.PHONY: help env db migrate migrate-status run-api run-worker run-gateway build test test-integration vet fmt fmt-check gen new-migration check
+# Simulators (never the real PishgamRayan API or a real SMSC). Extra flags:
+#   make run-pishgamsim PISHGAMSIM_FLAGS='-credit 5000 -block-links'
+#   make run-smscsim SMSCSIM_FLAGS='-dlr-intermediate -throttle 0.1'
+# The SMSC simulator's HTTP control API (MO injection, disconnects) listens on
+# SMSCSIM_CONTROL_ADDR: from .env, else your SMSCSIM_ADDR port + 1
+# (<prefix>86); set it empty to turn the control API off.
+PISHGAMSIM_FLAGS ?=
+SMSCSIM_FLAGS ?=
+SMSCSIM_CONTROL_ADDR ?= $(patsubst %85,%86,$(SMSCSIM_ADDR))
+
+.PHONY: help env db migrate migrate-status run-api run-worker run-gateway run-pishgamsim run-smscsim build test test-integration vet fmt fmt-check gen new-migration check
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  %-18s %s\n",$$1,$$2}'
@@ -33,7 +43,7 @@ env: ## create .env for your session: make env session=core|messaging|pishgamray
 	if [ $$# -ne 2 ]; then echo "usage: make env session=<core|messaging|pishgamrayan|smpp|integrator>"; exit 1; fi; \
 	key=$$($(GO) run ./cmd/api genkey) || exit 1; \
 	sed -e "s#__GENERATED__#$$key#" -e "s#__DB__#$$1#g" -e "s#__PP__#$$2#g" .env.example > .env \
-		&& echo "wrote .env for session $(session): database $$1, ports $${2}80-$${2}85"
+		&& echo "wrote .env for session $(session): database $$1, ports $${2}80-$${2}86"
 
 db: ## create the database named in DATABASE_URL on DATABASE_URL's server (idempotent)
 	@test -n "$(DB_URL_OK)" || { echo "DATABASE_URL must be a postgres:// URL; run 'make env session=<name>'"; exit 1; }
@@ -57,6 +67,14 @@ run-worker: ## run background workers (River leader)
 
 run-gateway: ## run the SMPP gateway (needs run-worker alongside: it is the River leader)
 	$(GO) run ./cmd/smpp-gateway
+
+run-pishgamsim: ## run the PishgamRayan simulator on PISHGAMSIM_ADDR (flags: PISHGAMSIM_FLAGS=...)
+	@test -n "$(PISHGAMSIM_ADDR)" || { echo "PISHGAMSIM_ADDR is not set; run 'make env session=<name>'"; exit 1; }
+	$(GO) run ./cmd/pishgamsim $(PISHGAMSIM_FLAGS)
+
+run-smscsim: ## run the SMSC simulator on SMSCSIM_ADDR, control API on SMSCSIM_CONTROL_ADDR (flags: SMSCSIM_FLAGS=...)
+	@test -n "$(SMSCSIM_ADDR)" || { echo "SMSCSIM_ADDR is not set; run 'make env session=<name>'"; exit 1; }
+	$(GO) run ./cmd/smscsim -addr "$(SMSCSIM_ADDR)" -control "$(SMSCSIM_CONTROL_ADDR)" $(SMSCSIM_FLAGS)
 
 build: ## build all binaries into ./bin
 	$(GO) build -o bin/ ./cmd/...

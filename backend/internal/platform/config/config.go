@@ -68,6 +68,12 @@ type Config struct {
 	// the Admin API to all interfaces in staging/prod, e.g. inside a
 	// container whose port is only published on a private network.
 	AdminAllowPublic bool
+	// GatewayMetricsAddr (GATEWAY_METRICS_ADDR, optional) is where
+	// cmd/smpp-gateway serves /healthz, /status and /metrics; empty = not
+	// served. A host:port listen address like PublicAddr. Only the gateway
+	// uses it; Load validates it in every binary because they share one
+	// environment.
+	GatewayMetricsAddr string
 
 	// LogLevel is one of debug|info|warn|warning|error (case-insensitive).
 	LogLevel string
@@ -123,6 +129,7 @@ func Load() (Config, error) {
 		DatabaseURL:              os.Getenv("DATABASE_URL"),
 		PublicAddr:               getenv("PUBLIC_ADDR", ":8080"),
 		AdminAddr:                getenv("ADMIN_ADDR", "127.0.0.1:8081"),
+		GatewayMetricsAddr:       os.Getenv("GATEWAY_METRICS_ADDR"),
 		LogLevel:                 getenv("LOG_LEVEL", "info"),
 		LogFormat:                getenv("LOG_FORMAT", "json"),
 		SecretboxKeys:            os.Getenv("SECRETBOX_KEYS"),
@@ -183,6 +190,11 @@ func (c Config) Validate() error {
 		errs = append(errs, err)
 	} else if c.IsProdLike() && isWildcardHost(host) && !c.AdminAllowPublic {
 		errs = append(errs, fmt.Errorf("ADMIN_ADDR: %q listens on all interfaces in %s; bind a private address or set ADMIN_ALLOW_PUBLIC=true", c.AdminAddr, c.Env))
+	}
+	if c.GatewayMetricsAddr != "" {
+		if _, err := listenHost("GATEWAY_METRICS_ADDR", c.GatewayMetricsAddr); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	if c.ShutdownTimeout <= 0 {
 		errs = append(errs, fmt.Errorf("SHUTDOWN_TIMEOUT: must be > 0, got %s", c.ShutdownTimeout))

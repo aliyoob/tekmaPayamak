@@ -52,6 +52,10 @@ func TestValidate(t *testing.T) {
 		{"wildcard admin with explicit opt-in", func(c *Config) { c.Env = EnvProd; c.AdminAddr = ":8081"; c.AdminAllowPublic = true }, ""},
 		{"private admin in prod", func(c *Config) { c.Env = EnvProd; c.AdminAddr = "10.0.0.5:8081" }, ""},
 		{"wildcard public in prod is fine", func(c *Config) { c.Env = EnvProd; c.PublicAddr = ":8080" }, ""},
+		{"gateway metrics off", func(c *Config) { c.GatewayMetricsAddr = "" }, ""},
+		{"gateway metrics addr", func(c *Config) { c.GatewayMetricsAddr = "127.0.0.1:8483" }, ""},
+		{"gateway metrics without port", func(c *Config) { c.GatewayMetricsAddr = "127.0.0.1" }, "GATEWAY_METRICS_ADDR"},
+		{"gateway metrics bad port", func(c *Config) { c.GatewayMetricsAddr = "127.0.0.1:99999" }, "GATEWAY_METRICS_ADDR"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -81,6 +85,7 @@ func TestLoad(t *testing.T) {
 		"PUBLIC_ADDR":                 "",
 		"ADMIN_ADDR":                  "",
 		"ADMIN_ALLOW_PUBLIC":          "",
+		"GATEWAY_METRICS_ADDR":        "",
 		"LOG_LEVEL":                   "",
 		"LOG_FORMAT":                  "",
 		"SHUTDOWN_TIMEOUT":            "",
@@ -137,6 +142,16 @@ func TestLoad(t *testing.T) {
 		{name: "zero rejected", env: map[string]string{"SHUTDOWN_TIMEOUT": "0"}, wantErr: "SHUTDOWN_TIMEOUT"},
 		{name: "unparseable duration", env: map[string]string{"PROVIDER_HTTP_TIMEOUT": "soon"}, wantErr: "PROVIDER_HTTP_TIMEOUT"},
 		{name: "bad bool", env: map[string]string{"ADMIN_ALLOW_PUBLIC": "maybe"}, wantErr: "ADMIN_ALLOW_PUBLIC"},
+		{
+			name: "gateway metrics addr",
+			env:  map[string]string{"GATEWAY_METRICS_ADDR": "127.0.0.1:8483"},
+			check: func(t *testing.T, c Config) {
+				if c.GatewayMetricsAddr != "127.0.0.1:8483" {
+					t.Fatalf("GatewayMetricsAddr = %q", c.GatewayMetricsAddr)
+				}
+			},
+		},
+		{name: "bad gateway metrics addr", env: map[string]string{"GATEWAY_METRICS_ADDR": "8483"}, wantErr: "GATEWAY_METRICS_ADDR"},
 		{
 			name: "admin public opt-in",
 			env:  map[string]string{"TEKMA_ENV": "prod", "ADMIN_ADDR": "0.0.0.0:8081", "ADMIN_ALLOW_PUBLIC": "true"},
