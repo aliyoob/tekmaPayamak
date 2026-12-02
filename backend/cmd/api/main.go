@@ -13,6 +13,12 @@
 //	api reset-admin-password -email E [-reset-totp]
 //	               break-glass: new temporary password (printed once),
 //	               unlocks the account and revokes its sessions
+//	api seed-portal [-pishgamsim URL] [-out .env.demo.local]
+//	               dev/test only: idempotent customer portal demo data
+//	               (provider account, shared lines, price list, the
+//	               NOTIFY_SYSTEM_TENANT_ID account, a demo company at KYC
+//	               level 2 and a fresh user); credentials go to the
+//	               gitignored -out file and stdout
 package main
 
 import (
@@ -98,6 +104,8 @@ func run(ctx context.Context, cmd string, cfg config.Config, log *slog.Logger) e
 		return serveAPIs(ctx, cfg, log)
 	case "create-admin", "reset-admin-password":
 		return adminCommand(ctx, cmd, os.Args[2:], cfg, log)
+	case "seed-portal":
+		return seedPortalCommand(ctx, os.Args[2:], cfg, log, os.Stdout)
 	default:
 		return fmt.Errorf("unknown command %q", cmd)
 	}
