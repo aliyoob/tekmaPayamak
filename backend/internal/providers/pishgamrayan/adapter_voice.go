@@ -274,9 +274,8 @@ func (a *WSAdapter) VoiceFileStatus(ctx context.Context, sender, fileRef string)
 	return 0, badResponse(epGetVoiceStatus, 200, fmt.Errorf("undocumented voiceStatus %d", resp.VoiceStatus))
 }
 
-// CreateVoiceGroup creates a voice group (CreateVoiceMessageGroup) and
-// returns its id. Not part of providers.VoiceProvider yet (see
-// docs/handoff/pishgamrayan.md).
+// CreateVoiceGroup implements providers.VoiceGroupManager: it creates a
+// voice group (CreateVoiceMessageGroup) and returns its id in decimal.
 func (a *WSAdapter) CreateVoiceGroup(ctx context.Context, title string) (string, error) {
 	if strings.TrimSpace(title) == "" {
 		return "", badRequest(providers.ScopeRequest, "empty voice group title")
@@ -288,12 +287,16 @@ func (a *WSAdapter) CreateVoiceGroup(ctx context.Context, title string) (string,
 	return idString(resp.VoiceMessageGroupID), nil
 }
 
-// VoiceGroups lists the organization's voice groups
-// (GetVoiceMessageGroups).
-func (a *WSAdapter) VoiceGroups(ctx context.Context) ([]VoiceGroup, error) {
+// VoiceGroups implements providers.VoiceGroupManager: the organization's
+// voice groups (GetVoiceMessageGroups), Ref = the group id in decimal.
+func (a *WSAdapter) VoiceGroups(ctx context.Context) ([]providers.VoiceGroup, error) {
 	gs, err := a.api.GetVoiceMessageGroups(ctx)
 	if err != nil {
 		return nil, providers.AsError(err)
 	}
-	return gs, nil
+	out := make([]providers.VoiceGroup, 0, len(gs))
+	for _, g := range gs {
+		out = append(out, providers.VoiceGroup{Ref: idString(g.ID), Title: g.Title})
+	}
+	return out, nil
 }

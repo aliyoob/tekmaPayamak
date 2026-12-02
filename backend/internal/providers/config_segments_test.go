@@ -33,6 +33,11 @@ func TestDecodeConfig(t *testing.T) {
 		{name: "kind not a string", raw: `{"kind":1}`, errWant: `kind must be "smpp"`},
 		{name: "kind null", raw: `{"kind":null}`, errWant: `kind must be "smpp"`},
 		{name: "unknown key", raw: `{"kind":"smpp","hots":"h"}`, errWant: `unknown field "hots"`},
+		{name: "key differs only by case", raw: `{"Host":"h"}`, errWant: `unknown field "Host" (keys are case-sensitive: did you mean "host"?)`},
+		{name: "upper-case key", raw: `{"kind":"smpp","PORT":1}`, errWant: `unknown field "PORT"`},
+		{name: "exact and case-variant key together", raw: `{"host":"a","HOST":"b"}`, errWant: `unknown field "HOST"`},
+		{name: "kind differs by case", raw: `{"Kind":"smpp"}`, errWant: `unknown field "Kind"`},
+		{name: "first bad key in sorted order", raw: `{"zz":1,"Port":1,"aa":1}`, errWant: `unknown field "Port"`},
 		{name: "wrong type", raw: `{"port":"2775"}`, errWant: "cannot unmarshal"},
 		{name: "array", raw: `[]`, errWant: "not a JSON object"},
 		{name: "trailing data", raw: `{} {}`, errWant: "not a JSON object"},
@@ -51,6 +56,57 @@ func TestDecodeConfig(t *testing.T) {
 				t.Fatalf("DecodeConfig(%s) = %+v, %v; want %+v", c.raw, got, err, c.want)
 			}
 		})
+	}
+}
+
+// Base is embedded without a tag, so its fields are promoted (as
+// encoding/json does).
+type Base struct {
+	Shared string `json:"shared"`
+}
+
+type namedConfig struct {
+	Base
+	Tagged   string `json:"tagged,omitempty"`
+	Untagged string
+	Skipped  string `json:"-"`
+	Dash     string `json:"-,"`
+	hidden   string // unexported: never decoded, so not a known key
+}
+
+// TestDecodeConfigExactNames checks which keys count as known: exactly the
+// names encoding/json would use, with no case folding.
+func TestDecodeConfigExactNames(t *testing.T) {
+	cases := []struct {
+		raw     string
+		errWant string
+	}{
+		{raw: `{"shared":"s","tagged":"t","Untagged":"u","-":"d"}`},
+		{raw: `{"Shared":"s"}`, errWant: `unknown field "Shared" (keys are case-sensitive: did you mean "shared"?)`},
+		{raw: `{"untagged":"u"}`, errWant: `did you mean "Untagged"?`},
+		{raw: `{"Skipped":"x"}`, errWant: `unknown field "Skipped"`},
+		{raw: `{"hidden":"x"}`, errWant: `unknown field "hidden"`},
+		{raw: `{"Base":{}}`, errWant: `unknown field "Base"`},
+	}
+	for _, c := range cases {
+		var got namedConfig
+		err := providers.DecodeConfig(json.RawMessage(c.raw), "fake", &got)
+		if c.errWant == "" {
+			if err != nil || got.Shared != "s" || got.Tagged != "t" || got.Untagged != "u" || got.Dash != "d" {
+				t.Errorf("DecodeConfig(%s) = %+v, %v", c.raw, got, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), c.errWant) {
+			t.Errorf("DecodeConfig(%s) = %v, want error containing %q", c.raw, err, c.errWant)
+		}
+	}
+
+	// A destination that is not a struct takes every key; the decoder
+	// decides.
+	var m map[string]int
+	if err := providers.DecodeConfig(json.RawMessage(`{"kind":"fake","Any":1}`), "fake", &m); err != nil || m["Any"] != 1 {
+		t.Fatalf("DecodeConfig into a map = %v, %v", m, err)
 	}
 }
 

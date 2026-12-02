@@ -55,6 +55,7 @@ var (
 	_ providers.EgressIPReporter  = (*WSAdapter)(nil)
 	_ providers.AccountSummarizer = (*WSAdapter)(nil)
 	_ providers.VoiceProvider     = (*WSAdapter)(nil)
+	_ providers.VoiceGroupManager = (*WSAdapter)(nil)
 )
 
 // NewWSAdapter builds the adapter for one account (cfg from ParseConfig,

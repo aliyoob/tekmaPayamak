@@ -714,16 +714,20 @@ func TestVoice(t *testing.T) {
 		t.Errorf("bad audio: %v", err)
 	}
 
-	// Voice groups.
-	g, err := e.ws.CreateVoiceGroup(ctx, "گروه تست")
+	// Voice groups, through the provider-neutral optional interface.
+	var vg providers.VoiceGroupManager = e.ws
+	g, err := vg.CreateVoiceGroup(ctx, "گروه تست")
 	if err != nil || g == "" {
 		t.Fatalf("group %q %v", g, err)
 	}
-	if _, err := e.ws.CreateVoiceGroup(ctx, "گروه تست"); asPE(t, err).Code != "pishgamrayan.61" {
+	if _, err := vg.CreateVoiceGroup(ctx, "گروه تست"); asPE(t, err).Code != "pishgamrayan.61" {
 		t.Errorf("duplicate group: %v", err)
 	}
-	groups, err := e.ws.VoiceGroups(ctx)
-	if err != nil || !slices.ContainsFunc(groups, func(v VoiceGroup) bool { return idString(v.ID) == g && v.Title == "گروه تست" }) {
+	if _, err := vg.CreateVoiceGroup(ctx, "  "); asPE(t, err).Class != providers.ClassPermanent {
+		t.Errorf("empty title: %v", err)
+	}
+	groups, err := vg.VoiceGroups(ctx)
+	if err != nil || !slices.Contains(groups, providers.VoiceGroup{Ref: g, Title: "گروه تست"}) {
 		t.Errorf("groups %+v %v", groups, err)
 	}
 }

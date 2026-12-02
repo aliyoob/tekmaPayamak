@@ -15,6 +15,7 @@
 //   - AccountInspector, HealthChecker, EgressIPReporter (or the single-call
 //     AccountSummarizer): monitoring, credit/line sync and the admin "check".
 //   - VoiceProvider: TTS, voice file and voice OTP (PishgamRayan).
+//   - VoiceGroupManager: provider-side voice message groups (PishgamRayan).
 //   - Closer: adapters that own long-lived resources (SMPP binds).
 //
 // KindPishgamSmart adapters implement Adapter (plus the optional monitoring
@@ -100,9 +101,11 @@ type Account struct {
 //   - empty input or JSON null leaves dst unchanged;
 //   - otherwise raw must be one JSON object; its "kind", when present, must
 //     be the string k, and is not decoded into dst;
-//   - every other key must match a field of dst (unknown keys are an
-//     error); absent keys leave their fields unchanged, so callers pre-fill
-//     dst with the core.yaml defaults and validate ranges afterwards.
+//   - every other key must match the json name of a field of dst exactly,
+//     case included (encoding/json alone would accept "baseURL" for
+//     "baseUrl"): unknown keys are an error; absent keys leave their
+//     fields unchanged, so callers pre-fill dst with the core.yaml
+//     defaults and validate ranges afterwards.
 //
 // Errors carry no package prefix; adapters wrap them, e.g.
 // fmt.Errorf("smpp: config: %w", err).
@@ -121,6 +124,9 @@ func DecodeConfig(raw json.RawMessage, k Kind, dst any) error {
 			return fmt.Errorf("kind must be %q", k)
 		}
 		delete(fields, "kind")
+	}
+	if err := checkExactKeys(fields, dst); err != nil {
+		return err
 	}
 	rest, err := json.Marshal(fields)
 	if err != nil {
@@ -926,4 +932,29 @@ type VoiceProvider interface {
 	SendVoiceOTP(ctx context.Context, r VoiceOTPRequest) (VoiceOTPResult, error)
 	UploadVoice(ctx context.Context, u VoiceUpload) (fileRef string, err error)
 	VoiceFileStatus(ctx context.Context, sender, fileRef string) (VoiceApproval, error)
+}
+
+// VoiceGroup is a provider-side group of voice messages. Its Ref is what
+// TTSRequest.ProviderGroupRef and VoiceUpload.ProviderGroupRef carry.
+type VoiceGroup struct {
+	// Ref is the provider's id of the group (PishgamRayan
+	// voiceMessageGroupId, in decimal), opaque to the core.
+	Ref   string
+	Title string
+}
+
+// VoiceGroupManager is implemented by voice adapters whose provider files
+// voice messages into named groups (PishgamRayan CreateVoiceMessageGroup /
+// GetVoiceMessageGroups), so the voice module can create the group a
+// campaign is filed under and list the existing ones without importing a
+// concrete adapter. Errors are classified *Error values like every other
+// provider call.
+type VoiceGroupManager interface {
+	// CreateVoiceGroup creates a group named title (non-empty) and returns
+	// its Ref. Creating a title that already exists is a ClassPermanent
+	// error at PishgamRayan (status code 61).
+	CreateVoiceGroup(ctx context.Context, title string) (ref string, err error)
+	// VoiceGroups lists the account's groups; an empty slice when there
+	// are none.
+	VoiceGroups(ctx context.Context) ([]VoiceGroup, error)
 }
