@@ -2419,10 +2419,12 @@ components:
     KycStatus:
       type: string
       description: |
-        not_submitted = no documents; pending = documents uploaded, awaiting
-        review; verified = approved (required for status active); rejected =
-        rejected or revoked (uploading a document resubmits → pending).
-      enum: [not_submitted, pending, verified, rejected]
+        not_submitted = no documents; checking = the customer portal's
+        automatic inquiries are running (api/admin/kyc.yaml); pending =
+        awaiting review (documents uploaded, or a portal case that needs a
+        person); verified = approved (required for status active); rejected
+        = rejected or revoked (uploading a document resubmits → pending).
+      enum: [not_submitted, checking, pending, verified, rejected]
     Tenant:
       type: object
       required: [id, name, type, status, kycStatus, contactMobile, refundUndelivered, createdAt, updatedAt]
@@ -2436,6 +2438,15 @@ components:
         contactEmail: { type: string, nullable: true }
         status: { $ref: '#/components/schemas/TenantStatus' }
         kycStatus: { $ref: '#/components/schemas/KycStatus' }
+        kycLevel:
+          type: integer
+          minimum: 0
+          maximum: 2
+          description: |
+            KYC level (docs/customer-panel-plan.md §4.2): 0 signup, 1 basic
+            (automatic checks), 2 full. Verified tenants have level >= 1;
+            approving KYC here (reviewTenantKyc) grants level 2. Details and
+            the portal's queue are in api/admin/kyc.yaml.
         kycNote: { type: string, nullable: true, description: Reviewer note of the last KYC decision (the reason when rejected). }
         kycReviewedAt: { type: string, format: date-time, nullable: true }
         kycReviewedBy: { type: string, format: uuid, nullable: true, description: Admin id. }
@@ -3109,7 +3120,7 @@ components:
         transactionId: { type: string, format: uuid }
         account: { type: string, enum: [available, held] }
         amount: { type: integer, format: int64, description: 'Rial; positive credit, negative debit.' }
-        kind: { type: string, enum: [topup, adjustment, hold, capture, release, refund] }
+        kind: { type: string, enum: [topup, adjustment, hold, capture, release, refund, topup_online], description: 'topup_online = an online payment of the customer portal (ref payment:<id>).' }
         ref: { type: string, nullable: true, description: 'Idempotency ref, e.g. topup:<id>, message_request:<id>.' }
         memo: { type: string, nullable: true }
         createdAt: { type: string, format: date-time }
