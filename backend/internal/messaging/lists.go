@@ -170,7 +170,7 @@ func (s *Service) ListOptOuts(ctx context.Context, q db.Querier, tenantID, numbe
 		return nil, "", err
 	}
 	rows, err := q.Query(ctx, `SELECT tenant_id, msisdn, source, created_at FROM optouts
-		WHERE ($1 = '' OR tenant_id = $1::uuid) AND ($2 = '' OR msisdn = $2)
+		WHERE ($1 = '' OR tenant_id = nullif($1, '')::uuid) AND ($2 = '' OR msisdn = $2)
 		  AND ($3::timestamptz IS NULL OR (created_at, tenant_id::text || msisdn) < ($3, $4))
 		ORDER BY created_at DESC, tenant_id::text || msisdn DESC LIMIT $5`,
 		tenantID, number, at, key, p.limit()+1)

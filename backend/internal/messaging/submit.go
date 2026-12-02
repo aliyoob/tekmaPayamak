@@ -122,7 +122,9 @@ func (s *Service) submit(ctx context.Context, job *river.Job[SubmitArgs]) error 
 		}
 		last := i == len(order)-1
 		if routeErr != nil {
-			if err := s.failBeforeSubmit(ctx, job, last, req, byReq[reqID], accID, routeErr, true); err != nil {
+			// A deleted or disabled account is out of service, not unhealthy: no breaker.
+			trip := routeErr.Code != "messaging.account_missing" && routeErr.Code != "messaging.account_disabled"
+			if err := s.failBeforeSubmit(ctx, job, last, req, byReq[reqID], accID, routeErr, trip); err != nil {
 				return err
 			}
 			continue
@@ -490,13 +492,20 @@ func (s *Service) applySubmit(ctx context.Context, job *river.Job[SubmitArgs], c
 				params = append(params, submitJob(rt.rec.ID, ch, req.Class, &t))
 			}
 		}
-		if len(failovers) > 0 {
-			var d decision
-			for _, m := range failovers {
-				d = decisions[m.ID]
-				break
+		// Fail over per distinct error: a call-wide error is shared, per-recipient
+		// errors keep their own final status and retry rules.
+		groups := map[*providers.Error][]*Message{}
+		var groupOrder []*providers.Error
+		for _, m := range failovers {
+			e := decisions[m.ID].err
+			if _, ok := groups[e]; !ok {
+				groupOrder = append(groupOrder, e)
 			}
-			jobs, err := s.failover(ctx, u, req, failovers, d)
+			groups[e] = append(groups[e], m)
+		}
+		for _, e := range groupOrder {
+			ms := groups[e]
+			jobs, err := s.failover(ctx, u, req, ms, decisions[ms[0].ID])
 			if err != nil {
 				return err
 			}
@@ -648,6 +657,9 @@ func (s *Service) failover(ctx context.Context, u *uow, req *Request, msgs []*Me
 		default:
 			m.TriedAccounts = tried
 			final := pe.FinalStatus()
+			if d.final != "" {
+				final = d.final // the provider's own per-recipient rejection status
+			}
 			if m.Status != providers.StatusSubmitting {
 				final = providers.StatusFailed // never submitted
 			}

@@ -207,9 +207,9 @@ func (s *Service) ListRequests(ctx context.Context, f RequestFilter, p Page) ([]
 		}
 	}
 	rows, err := s.DB.Query(ctx, `SELECT `+requestCols+` FROM message_requests
-		WHERE ($1 = '' OR tenant_id = $1::uuid) AND ($2::timestamptz IS NULL OR created_at >= $2)
+		WHERE ($1 = '' OR tenant_id = nullif($1, '')::uuid) AND ($2::timestamptz IS NULL OR created_at >= $2)
 		  AND ($3::timestamptz IS NULL OR created_at < $3)
-		  AND ($4::timestamptz IS NULL OR (created_at, id) < ($4, $5::uuid))
+		  AND ($4::timestamptz IS NULL OR (created_at, id) < ($4, nullif($5, '')::uuid))
 		ORDER BY created_at DESC, id DESC LIMIT $6`, f.TenantID, f.From, f.To, at, nullUUIDText(key), p.limit()+1)
 	if err != nil {
 		return nil, "", fmt.Errorf("messaging: list requests: %w", err)

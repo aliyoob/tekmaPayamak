@@ -89,9 +89,7 @@ func decideResult(rr providers.RecipientResult, class routing.TrafficClass, atte
 			return decision{act: actFinal, final: rr.Status, err: rr.Err}
 		}
 		d := decideError(rr.Err, class, attempts, idempotent)
-		if d.act == actFinal {
-			d.final = rr.Status
-		}
+		d.final = rr.Status // final status if no other route is left
 		return d
 	case providers.OutcomeRetry:
 		d := decideError(rr.Err, class, attempts, idempotent)

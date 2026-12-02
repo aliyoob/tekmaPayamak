@@ -119,8 +119,14 @@ func (s *Service) store(ctx context.Context, tx pgx.Tx, m providers.InboundMessa
 	switch {
 	case err == nil:
 		tenantID = line.TenantID
+		if m.AccountID == "" && len(line.ProviderAccountIDs) > 0 {
+			m.AccountID = line.ProviderAccountIDs[0]
+		}
 	case !errors.Is(err, lines.ErrNotFound):
 		return false, fmt.Errorf("inbound: line: %w", err)
+	}
+	if _, err := ids.Parse(m.AccountID); err != nil {
+		return false, fmt.Errorf("inbound: message without a provider account id (line %s)", m.Line)
 	}
 	from := m.From
 	if c, err := msisdn.Normalize(from); err == nil {

@@ -2,6 +2,7 @@ package routing
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -161,7 +162,8 @@ func (c *Circuits) Trip(ctx context.Context, q db.Querier, k Key, cooldown time.
 	c.Log.WarnContext(ctx, "circuit opened", "account", k.AccountID, "scope", k.Scope, "subject", k.Subject,
 		"reason", reason, "until", until)
 	if k.Scope == providers.ScopeAccount && c.Accounts != nil {
-		if err := c.Accounts.RecordCircuit(ctx, q, k.AccountID, provideraccounts.CircuitOpen, now); err != nil {
+		err := c.Accounts.RecordCircuit(ctx, q, k.AccountID, provideraccounts.CircuitOpen, now)
+		if err != nil && !errors.Is(err, provideraccounts.ErrNotFound) {
 			return fmt.Errorf("routing: record circuit: %w", err)
 		}
 	}
@@ -223,7 +225,8 @@ func (c *Circuits) close(ctx context.Context, q db.Querier, k Key, now time.Time
 	c.cache[k] = cached{open: false, stored: StateClosed, fetched: now}
 	c.mu.Unlock()
 	if k.Scope == providers.ScopeAccount && c.Accounts != nil {
-		if err := c.Accounts.RecordCircuit(ctx, q, k.AccountID, provideraccounts.CircuitClosed, now); err != nil {
+		err := c.Accounts.RecordCircuit(ctx, q, k.AccountID, provideraccounts.CircuitClosed, now)
+		if err != nil && !errors.Is(err, provideraccounts.ErrNotFound) {
 			return fmt.Errorf("routing: record circuit: %w", err)
 		}
 	}

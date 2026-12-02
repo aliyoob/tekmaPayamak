@@ -255,6 +255,16 @@ func (s *Service) expire(ctx context.Context) error {
 	rows.Close()
 	for _, r := range due {
 		err := db.WithTx(ctx, s.DB, func(tx pgx.Tx) error {
+			var st string
+			if err := tx.QueryRow(ctx, `SELECT status FROM messages WHERE id = $1`, r.msg).Scan(&st); err != nil && !db.IsNotFound(err) {
+				return err
+			}
+			if providers.Status(st) == providers.StatusAmbiguous {
+				// An operator decides AMBIGUOUS messages; expiry would charge
+				// for a send that may never have happened. Stop polling only.
+				_, err := tx.Exec(ctx, `DELETE FROM dlr_polls WHERE message_id = $1`, r.msg)
+				return err
+			}
 			_, _, err := s.Messages.ApplyProviderStatus(ctx, tx, r.acc, providers.StatusUpdate{MessageID: r.msg,
 				Status: providers.StatusExpired, RawCode: "dlr.expired", OccurredAt: s.now()}, "dlr.expiry")
 			if err != nil && !errors.Is(err, messaging.ErrTooEarly) {
