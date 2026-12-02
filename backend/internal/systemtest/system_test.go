@@ -127,10 +127,11 @@ func (s *system) operatorSetup() *operator {
 		t.Fatalf("create first admin: %v", err)
 	}
 
-	// Login with the temporary password + TOTP; the password must be
-	// changed before anything else works (core routes and mounted ones).
+	// Login with the temporary password alone (two-step verification is
+	// optional by default); the password must be changed before anything
+	// else works (core routes and mounted ones).
 	op.root = s.newAdminClient("root")
-	op.root.login("root@tekma.test", rootTemp.Password)
+	op.root.login("root@tekma.test", rootTemp.Password, false)
 	for _, path := range []string{"/tenants", "/messages", "/smpp/binds"} {
 		if r := op.root.do(http.MethodGet, path, nil); r.status != http.StatusForbidden || r.code() != "password_change_required" {
 			t.Fatalf("GET %s before the password change = %s", path, r)
@@ -147,13 +148,20 @@ func (s *system) operatorSetup() *operator {
 	if adm, _ := me["admin"].(map[string]any); adm == nil || adm["id"] != op.root.id {
 		t.Fatalf("auth/me = %v", me)
 	}
+	// Root makes two-step verification mandatory: the admins created below
+	// enroll TOTP at their first login.
+	st := op.root.must(op.root.do(http.MethodGet, "/settings", nil), http.StatusOK)
+	st["requireAdminTotp"] = true
+	if put := op.root.must(op.root.do(http.MethodPut, "/settings", st), http.StatusOK); put["requireAdminTotp"] != true {
+		t.Fatalf("settings with requireAdminTotp = %v", put)
+	}
 
 	// Second admin (finance) for four-eyes: created by root, own login.
 	created := op.root.must(op.root.do(http.MethodPost, "/admins", map[string]any{"name": "کارشناس مالی", "email": "finance@tekma.test",
 		"roles": []string{"finance"}}), http.StatusCreated)
 	op.finance = s.newAdminClient("finance")
 	finTemp, _ := created["temporaryPassword"].(string)
-	op.finance.login("finance@tekma.test", finTemp)
+	op.finance.login("finance@tekma.test", finTemp, true)
 	op.finance.must(op.finance.do(http.MethodPost, "/auth/password", map[string]any{"currentPassword": finTemp, "newPassword": "Kooh-Damavand-5610@y"}), http.StatusNoContent)
 	if r := op.finance.do(http.MethodPost, "/provider-accounts", map[string]any{"name": "x", "config": map[string]any{"kind": "fake"}}); r.status != http.StatusForbidden || r.code() != "forbidden" {
 		t.Fatalf("finance creating a provider account = %s", r)
@@ -203,7 +211,7 @@ func (s *system) operatorSetup() *operator {
 		t.Fatalf("create the independent approver: %v", err)
 	}
 	approver := s.newAdminClient("approver")
-	approver.login("approver@tekma.test", approverTemp.Password)
+	approver.login("approver@tekma.test", approverTemp.Password, true)
 	approver.must(approver.do(http.MethodPost, "/auth/password", map[string]any{"currentPassword": approverTemp.Password, "newPassword": "Golestan-Kakh-7712!z"}), http.StatusNoContent)
 	tp = approver.must(approver.do(http.MethodPost, "/topups/"+tpID+"/decision", map[string]any{"decision": "approve", "note": "تطبیق با صورتحساب بانک"}), http.StatusOK)
 	if tp["status"] != "approved" || tp["ledgerTransactionId"] == nil {

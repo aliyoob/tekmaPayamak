@@ -81,7 +81,7 @@ func TestBreakGlassResetUnlocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	fresh := e.newClient()
-	secret := fresh.login(u.email, tp.Password, "") // enrolls TOTP again
+	secret := fresh.login(u.email, tp.Password, "") // TOTP was reset: password only
 	fresh.mustStatus(fresh.do("POST", "/auth/password", map[string]any{"currentPassword": tp.Password, "newPassword": "Res3t-done-K9x!"}), 204)
 
 	// Four typos and a success leave the full budget for the next window.
@@ -136,6 +136,7 @@ func TestChangePasswordIsThrottled(t *testing.T) {
 func TestTrustedProxyClientIP(t *testing.T) {
 	e := newTestEnv(t)
 	u := e.bootstrapAdmin("proxied@example.com")
+	u.totp = u.enableOwnTOTP() // the TOTP verify step below records the client IP too
 	ctx := context.Background()
 
 	// Untrusted peer: the header is ignored.

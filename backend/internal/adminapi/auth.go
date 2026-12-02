@@ -52,6 +52,14 @@ func iamError(ctx context.Context, err error) error {
 		return e
 	case errors.Is(err, iam.ErrPasswordReused):
 		return httpx.Unprocessable("password_reused", "Password was used before")
+	case errors.Is(err, iam.ErrTOTPAlreadyEnabled):
+		return httpx.Conflict("totp_already_enabled", "Two-step verification is already on")
+	case errors.Is(err, iam.ErrTOTPNotEnabled):
+		return httpx.Conflict("totp_not_enabled", "Two-step verification is not on")
+	case errors.Is(err, iam.ErrTOTPSetupNotStarted):
+		return httpx.Conflict("totp_setup_not_started", "Start the setup first")
+	case errors.Is(err, iam.ErrTOTPRequired):
+		return httpx.Conflict("totp_required", "Settings make two-step verification mandatory")
 	case errors.Is(err, iam.ErrInvalidInput):
 		return validationFailed(httpx.FieldError{Code: "invalid_value", Message: "invalid input"})
 	}
@@ -59,11 +67,23 @@ func iamError(ctx context.Context, err error) error {
 }
 
 func (s *Server) Login(ctx context.Context, req coreapi.LoginRequestObject) (coreapi.LoginResponseObject, error) {
-	ch, err := s.iam.Login(ctx, req.Body.Identifier, req.Body.Password, reqInfoFrom(ctx).ip)
+	ri := reqInfoFrom(ctx)
+	ua := ""
+	if ri.r != nil {
+		ua = ri.r.UserAgent()
+	}
+	res, err := s.iam.Login(ctx, req.Body.Identifier, req.Body.Password, ri.ip, ua)
 	if err != nil {
 		return nil, iamError(ctx, err)
 	}
-	return coreapi.Login200JSONResponse{ChallengeId: ch.ID, Next: coreapi.LoginChallengeNext(ch.Next), ExpiresAt: ch.ExpiresAt}, nil
+	if res.Next == iam.NextDone {
+		s.setSessionCookie(ctx, res.Session.Token, res.Session.ExpiresAt)
+		me := meView(res.Admin, res.Session)
+		return coreapi.Login200JSONResponse{Body: coreapi.LoginChallenge{Next: coreapi.LoginChallengeNextDone, Me: &me}}, nil
+	}
+	id, exp := res.Challenge.ID, res.Challenge.ExpiresAt
+	return coreapi.Login200JSONResponse{Body: coreapi.LoginChallenge{Next: coreapi.LoginChallengeNext(res.Next),
+		ChallengeId: &id, ExpiresAt: &exp}}, nil
 }
 
 func (s *Server) EnrollTotp(ctx context.Context, req coreapi.EnrollTotpRequestObject) (coreapi.EnrollTotpResponseObject, error) {
@@ -86,6 +106,38 @@ func (s *Server) VerifyTotp(ctx context.Context, req coreapi.VerifyTotpRequestOb
 	}
 	s.setSessionCookie(ctx, sess.Token, sess.ExpiresAt)
 	return coreapi.VerifyTotp200JSONResponse{Body: meView(admin, sess)}, nil
+}
+
+// SetupOwnTotp starts turning two-step verification on for the session's
+// admin.
+func (s *Server) SetupOwnTotp(ctx context.Context, _ coreapi.SetupOwnTotpRequestObject) (coreapi.SetupOwnTotpResponseObject, error) {
+	en, err := s.iam.SetupOwnTOTP(ctx, principalFrom(ctx).Admin.ID)
+	if err != nil {
+		return nil, iamError(ctx, err)
+	}
+	return coreapi.SetupOwnTotp200JSONResponse{OtpauthUrl: en.OTPAuthURL, Secret: en.Secret}, nil
+}
+
+// ConfirmOwnTotp turns two-step verification on with the first code. A
+// wrong code is 422 (not 401) so the panel keeps the session.
+func (s *Server) ConfirmOwnTotp(ctx context.Context, req coreapi.ConfirmOwnTotpRequestObject) (coreapi.ConfirmOwnTotpResponseObject, error) {
+	err := s.iam.ConfirmOwnTOTP(ctx, principalFrom(ctx).Admin.ID, req.Body.Code)
+	if errors.Is(err, iam.ErrInvalidCode) {
+		return nil, httpx.Unprocessable("invalid_code", "Invalid code")
+	}
+	if err != nil {
+		return nil, iamError(ctx, err)
+	}
+	return coreapi.ConfirmOwnTotp204Response{}, nil
+}
+
+// DisableOwnTotp turns two-step verification off after checking the
+// current password.
+func (s *Server) DisableOwnTotp(ctx context.Context, req coreapi.DisableOwnTotpRequestObject) (coreapi.DisableOwnTotpResponseObject, error) {
+	if err := s.iam.DisableOwnTOTP(ctx, principalFrom(ctx).Session, req.Body.CurrentPassword); err != nil {
+		return nil, iamError(ctx, err)
+	}
+	return coreapi.DisableOwnTotp204Response{}, nil
 }
 
 func (s *Server) Logout(ctx context.Context, _ coreapi.LogoutRequestObject) (coreapi.LogoutResponseObject, error) {

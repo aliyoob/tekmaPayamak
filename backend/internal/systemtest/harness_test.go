@@ -360,32 +360,45 @@ func (c *adminClient) upload(path, fileName string, content []byte, fields map[s
 	return send(c.s.t, c.hc, req)
 }
 
-// login runs password → TOTP enrollment → TOTP verification for an admin
-// that has no TOTP yet (first login), keeps the session cookie and the
-// CSRF token, and returns the enrolled TOTP secret.
-func (c *adminClient) login(email, password string) string {
+// login runs a first login for an admin without TOTP: password only by
+// default, or password → TOTP enrollment → verification when the
+// requireAdminTotp setting is on (wantEnroll). It keeps the session cookie
+// and the CSRF token and returns the enrolled TOTP secret ("" without).
+func (c *adminClient) login(email, password string, wantEnroll bool) string {
 	t := c.s.t
 	t.Helper()
 	ch := c.must(c.do(http.MethodPost, "/auth/login", map[string]any{"identifier": email, "password": password}), http.StatusOK)
-	if ch["next"] != "totp_enroll" {
-		t.Fatalf("[%s] first login: next = %v, want totp_enroll", c.label, ch["next"])
+	want := "done"
+	if wantEnroll {
+		want = "totp_enroll"
 	}
-	cid, _ := ch["challengeId"].(string)
-	en := c.must(c.do(http.MethodPost, "/auth/totp/enroll", map[string]any{"challengeId": cid}), http.StatusOK)
-	secret, _ := en["secret"].(string)
-	if secret == "" {
-		t.Fatalf("[%s] enrollment without a secret: %v", c.label, en)
+	if ch["next"] != want {
+		t.Fatalf("[%s] first login: next = %v, want %s", c.label, ch["next"], want)
 	}
-	code, err := iam.TOTPCode(secret, iam.TOTPStep(time.Now()))
-	if err != nil {
-		t.Fatal(err)
+	var (
+		me     map[string]any
+		secret string
+	)
+	if wantEnroll {
+		cid, _ := ch["challengeId"].(string)
+		en := c.must(c.do(http.MethodPost, "/auth/totp/enroll", map[string]any{"challengeId": cid}), http.StatusOK)
+		secret, _ = en["secret"].(string)
+		if secret == "" {
+			t.Fatalf("[%s] enrollment without a secret: %v", c.label, en)
+		}
+		code, err := iam.TOTPCode(secret, iam.TOTPStep(time.Now()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		me = c.must(c.do(http.MethodPost, "/auth/totp/verify", map[string]any{"challengeId": cid, "code": code}), http.StatusOK)
+	} else {
+		me, _ = ch["me"].(map[string]any)
 	}
-	me := c.must(c.do(http.MethodPost, "/auth/totp/verify", map[string]any{"challengeId": cid, "code": code}), http.StatusOK)
 	c.csrf, _ = me["csrfToken"].(string)
 	adm, _ := me["admin"].(map[string]any)
 	c.id, _ = adm["id"].(string)
 	if c.csrf == "" || c.id == "" {
-		t.Fatalf("[%s] verify answer without session data: %v", c.label, me)
+		t.Fatalf("[%s] login answer without session data: %v", c.label, me)
 	}
 	return secret
 }

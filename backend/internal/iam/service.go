@@ -25,6 +25,7 @@ import (
 	"tekmapayamak/internal/platform/ids"
 	"tekmapayamak/internal/platform/msisdn"
 	"tekmapayamak/internal/platform/secretbox"
+	"tekmapayamak/internal/settings"
 )
 
 // Errors returned by Service. The Admin API maps each to the problem code
@@ -43,6 +44,10 @@ var (
 	ErrWeakPassword           = errors.New("iam: weak password")                  // 422 weak_password
 	ErrPasswordReused         = errors.New("iam: password reused")                // 422 password_reused
 	ErrInvalidInput           = errors.New("iam: invalid input")                  // 422 validation_failed
+	ErrTOTPAlreadyEnabled     = errors.New("iam: totp already enabled")           // 409 totp_already_enabled
+	ErrTOTPNotEnabled         = errors.New("iam: totp not enabled")               // 409 totp_not_enabled
+	ErrTOTPSetupNotStarted    = errors.New("iam: totp setup not started")         // 409 totp_setup_not_started
+	ErrTOTPRequired           = errors.New("iam: totp required by settings")      // 409 totp_required
 )
 
 // RateLimitError is returned when login attempts are throttled (429
@@ -110,8 +115,9 @@ func DefaultConfig() Config {
 	}
 }
 
-// Service implements admin users, login (password + TOTP), sessions and
-// credential management. Create one per process (it holds in-memory login
+// Service implements admin users, login (password, plus TOTP when the
+// admin turned it on or settings.RequireAdminTOTP makes it mandatory),
+// sessions and credential management. Create one per process (it holds in-memory login
 // throttles).
 type Service struct {
 	pool  *pgxpool.Pool
@@ -605,8 +611,9 @@ func (s *Service) ResetPassword(ctx context.Context, actorID, id string) (Tempor
 	return tp, nil
 }
 
-// ResetTOTP clears admin id's TOTP so they enroll again at next login, and
-// revokes their sessions. actorID "" = CLI.
+// ResetTOTP turns admin id's TOTP off (lost device) and revokes their
+// sessions: they log in with the password alone, or enroll at the next
+// login when settings.RequireAdminTOTP is on. actorID "" = CLI.
 func (s *Service) ResetTOTP(ctx context.Context, actorID, id string) error {
 	if actorID != "" && actorID == id {
 		return ErrSelfChange
@@ -618,7 +625,7 @@ func (s *Service) ResetTOTP(ctx context.Context, actorID, id string) error {
 	now := s.now()
 	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE admin_users SET totp_secret_enc = NULL, totp_enrolled_at = NULL, totp_last_step = 0,
-			updated_at = $2 WHERE id = $1`, uid, now)
+			totp_pending_secret_enc = NULL, updated_at = $2 WHERE id = $1`, uid, now)
 		if err != nil {
 			return err
 		}
@@ -635,13 +642,34 @@ func (s *Service) ResetTOTP(ctx context.Context, actorID, id string) error {
 
 // ---------------------------------------------------------------- login
 
-// ChallengeNext is the second step a login challenge requires.
+// ChallengeNext is what follows a successful password check.
 type ChallengeNext string
 
 const (
+	// NextDone: no second factor; Login opened the session.
+	NextDone       ChallengeNext = "done"
 	NextTOTPVerify ChallengeNext = "totp_verify"
 	NextTOTPEnroll ChallengeNext = "totp_enroll"
 )
+
+// LoginResult is the outcome of a password check (core.yaml
+// LoginChallenge): a session when Next is NextDone, otherwise an open
+// TOTP challenge.
+type LoginResult struct {
+	Next      ChallengeNext
+	Challenge Challenge // NextTOTPVerify, NextTOTPEnroll
+	Session   Session   // NextDone
+	Admin     Admin     // NextDone
+}
+
+// totpRequired reports whether settings make TOTP mandatory for admins.
+func (s *Service) totpRequired(ctx context.Context) (bool, error) {
+	st, err := settings.Load(ctx, s.pool)
+	if err != nil {
+		return false, err
+	}
+	return st.RequireAdminTOTP, nil
+}
 
 // Challenge is an open login challenge (core.yaml LoginChallenge).
 type Challenge struct {
@@ -700,10 +728,12 @@ func (s *Service) ipGate(ip string, failedRecently bool, now time.Time) error {
 	return nil
 }
 
-// Login verifies identifier (email or mobile) and password and opens a
-// TOTP challenge. Errors: ErrInvalidCredentials (unknown, disabled or
-// wrong password — indistinguishable), ErrTempPasswordExpired,
-// *RateLimitError.
+// Login verifies identifier (email or mobile) and password. An admin with
+// TOTP gets a NextTOTPVerify challenge; one without it is logged in at once
+// (NextDone, a session), unless settings.RequireAdminTOTP is on, which
+// opens a NextTOTPEnroll challenge. userAgent is stored with a session.
+// Errors: ErrInvalidCredentials (unknown, disabled or wrong password —
+// indistinguishable), ErrTempPasswordExpired, *RateLimitError.
 //
 // Throttling: the database is the source of truth for existing accounts.
 // An account locks after MaxFailedLogins consecutive failures (password,
@@ -714,7 +744,7 @@ func (s *Service) ipGate(ip string, failedRecently bool, now time.Time) error {
 // whether an account exists. A client IP with IPMaxFailures failures in
 // IPWindow is refused only for identifiers that failed recently (see
 // ipGate).
-func (s *Service) Login(ctx context.Context, identifier, password, ip string) (Challenge, error) {
+func (s *Service) Login(ctx context.Context, identifier, password, ip, userAgent string) (LoginResult, error) {
 	now := s.now()
 	var (
 		id          uuid.UUID
@@ -741,58 +771,134 @@ func (s *Service) Login(ctx context.Context, identifier, password, ip string) (C
 	if db.IsNotFound(err) {
 		key := identKey(identifier)
 		if d, blocked := s.identLimit.blocked(key, now); blocked {
-			return Challenge{}, &RateLimitError{RetryAfter: d}
+			return LoginResult{}, &RateLimitError{RetryAfter: d}
 		}
 		if err := s.ipGate(ip, s.identLimit.failures(key, now) > 0, now); err != nil {
-			return Challenge{}, err
+			return LoginResult{}, err
 		}
 		_, _ = VerifyPassword(password, dummyHash)
 		s.noteFailure(ip, key)
-		return Challenge{}, ErrInvalidCredentials
+		return LoginResult{}, ErrInvalidCredentials
 	}
 	if err != nil {
-		return Challenge{}, err
+		return LoginResult{}, err
 	}
 	if status == string(AdminLocked) && lockedUntil != nil && lockedUntil.After(now) {
-		return Challenge{}, &RateLimitError{RetryAfter: lockedUntil.Sub(now)}
+		return LoginResult{}, &RateLimitError{RetryAfter: lockedUntil.Sub(now)}
 	}
 	if err := s.ipGate(ip, failed > 0, now); err != nil {
-		return Challenge{}, err
+		return LoginResult{}, err
 	}
 	ok, err := VerifyPassword(password, hash)
 	if err != nil {
-		return Challenge{}, err
+		return LoginResult{}, err
 	}
 	if !ok {
 		s.noteFailure(ip, "")
 		if _, err := s.recordFailure(ctx, s.pool, id, now); err != nil {
-			return Challenge{}, err
+			return LoginResult{}, err
 		}
-		return Challenge{}, ErrInvalidCredentials
+		return LoginResult{}, ErrInvalidCredentials
 	}
 	if status == string(AdminDisabled) {
 		s.noteFailure(ip, "")
-		return Challenge{}, ErrInvalidCredentials
+		return LoginResult{}, ErrInvalidCredentials
 	}
 	if mustChange && tempExpires != nil && !tempExpires.After(now) {
-		return Challenge{}, ErrTempPasswordExpired
+		return LoginResult{}, ErrTempPasswordExpired
+	}
+	if !enrolled {
+		required, err := s.totpRequired(ctx)
+		if err != nil {
+			return LoginResult{}, err
+		}
+		if !required {
+			sess, admin, err := s.loginWithoutTOTP(ctx, id, mustChange, ip, userAgent, now)
+			if err != nil {
+				return LoginResult{}, err
+			}
+			return LoginResult{Next: NextDone, Session: sess, Admin: admin}, nil
+		}
 	}
 	tok, err := randomToken()
 	if err != nil {
-		return Challenge{}, err
+		return LoginResult{}, err
 	}
 	ch := Challenge{ID: tok, Next: NextTOTPVerify, ExpiresAt: now.Add(s.cfg.ChallengeTTL)}
 	if !enrolled {
 		ch.Next = NextTOTPEnroll
 	}
 	if _, err := s.pool.Exec(ctx, `DELETE FROM admin_login_challenges WHERE expires_at < $1`, now.Add(-24*time.Hour)); err != nil {
-		return Challenge{}, err
+		return LoginResult{}, err
 	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO admin_login_challenges (id, admin_id, next, temp_password, ip, created_at, expires_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)`, hashToken(tok), id, string(ch.Next), mustChange, nullIfEmpty(ip), now, ch.ExpiresAt); err != nil {
-		return Challenge{}, err
+		return LoginResult{}, err
 	}
-	return ch, nil
+	return LoginResult{Next: ch.Next, Challenge: ch}, nil
+}
+
+// loginWithoutTOTP opens a session for an admin whose password was just
+// verified and who needs no second factor, clearing failed attempts as a
+// successful TOTP verify does.
+func (s *Service) loginWithoutTOTP(ctx context.Context, id uuid.UUID, mustChange bool, ip, userAgent string, now time.Time) (Session, Admin, error) {
+	var (
+		sess  Session
+		admin Admin
+	)
+	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		var status string
+		if err := tx.QueryRow(ctx, `SELECT status FROM admin_users WHERE id = $1 FOR UPDATE`, id).Scan(&status); err != nil {
+			return err
+		}
+		if status == string(AdminDisabled) {
+			return ErrInvalidCredentials // disabled since the password check
+		}
+		if _, err := tx.Exec(ctx, `UPDATE admin_users SET failed_logins = 0, locked_until = NULL,
+			status = CASE WHEN status = 'locked' THEN 'active' ELSE status END, last_login_at = $2, updated_at = $2
+			WHERE id = $1`, id, now); err != nil {
+			return err
+		}
+		var err error
+		sess, admin, err = s.openSession(ctx, tx, id, mustChange, ip, userAgent, "auth.login", now)
+		return err
+	})
+	return sess, admin, err
+}
+
+// openSession starts a session for adminID in tx and records action in
+// the audit log with the admin as actor.
+func (s *Service) openSession(ctx context.Context, tx pgx.Tx, adminID uuid.UUID, mustChange bool, ip, userAgent, action string, now time.Time) (Session, Admin, error) {
+	tok, err := randomToken()
+	if err != nil {
+		return Session{}, Admin{}, err
+	}
+	csrf, err := randomToken()
+	if err != nil {
+		return Session{}, Admin{}, err
+	}
+	sess := Session{
+		ID: ids.NewString(), Token: tok, AdminID: adminID.String(), CSRFToken: csrf,
+		MustChangePassword: mustChange,
+		CreatedAt:          now, ExpiresAt: now.Add(s.cfg.SessionAbsolute),
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO admin_sessions (id, token_hash, admin_id, csrf_token, must_change_password,
+			ip, user_agent, created_at, last_seen_at, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9)`,
+		sess.ID, hashToken(tok), adminID, csrf, sess.MustChangePassword, nullIfEmpty(ip), nullIfEmpty(truncate(userAgent, 500)),
+		now, sess.ExpiresAt); err != nil {
+		return Session{}, Admin{}, err
+	}
+	admin, err := s.GetAdmin(ctx, tx, adminID.String())
+	if err != nil {
+		return Session{}, Admin{}, err
+	}
+	actx := audit.WithActor(ctx, audit.Actor{Type: audit.ActorAdmin, ID: admin.ID, Name: admin.Name,
+		IP: audit.ActorFrom(ctx).IP, RequestID: audit.ActorFrom(ctx).RequestID})
+	if err := audit.Record(actx, tx, now, audit.Entry{Action: action, EntityType: "admin", EntityID: admin.ID}); err != nil {
+		return Session{}, Admin{}, err
+	}
+	return sess, admin, nil
 }
 
 // recordFailure counts one failed credential check (password, TOTP code or
@@ -900,7 +1006,7 @@ func (s *Service) EnrollTOTP(ctx context.Context, challengeID string) (TOTPEnrol
 // Session is an authenticated admin session.
 type Session struct {
 	ID                 string
-	Token              string // cookie value; only set by VerifyTOTP
+	Token              string // cookie value; only set when the session opens (Login, VerifyTOTP)
 	AdminID            string
 	CSRFToken          string
 	MustChangePassword bool
@@ -991,37 +1097,12 @@ func (s *Service) VerifyTOTP(ctx context.Context, challengeID, code, ip, userAge
 		if _, err := tx.Exec(ctx, `UPDATE admin_users SET `+set+` WHERE id = $1`, args...); err != nil {
 			return err
 		}
-		tok, err := randomToken()
-		if err != nil {
-			return err
-		}
-		csrf, err := randomToken()
-		if err != nil {
-			return err
-		}
-		sess = Session{
-			ID: ids.NewString(), Token: tok, AdminID: c.adminID.String(), CSRFToken: csrf,
-			MustChangePassword: c.tempPassword && mustChange,
-			CreatedAt:          now, ExpiresAt: now.Add(s.cfg.SessionAbsolute),
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO admin_sessions (id, token_hash, admin_id, csrf_token, must_change_password,
-				ip, user_agent, created_at, last_seen_at, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9)`,
-			sess.ID, hashToken(tok), c.adminID, csrf, sess.MustChangePassword, nullIfEmpty(ip), nullIfEmpty(truncate(userAgent, 500)),
-			now, sess.ExpiresAt); err != nil {
-			return err
-		}
-		admin, err = s.GetAdmin(ctx, tx, c.adminID.String())
-		if err != nil {
-			return err
-		}
-		actx := audit.WithActor(ctx, audit.Actor{Type: audit.ActorAdmin, ID: admin.ID, Name: admin.Name,
-			IP: audit.ActorFrom(ctx).IP, RequestID: audit.ActorFrom(ctx).RequestID})
 		action := "auth.login"
 		if c.next == NextTOTPEnroll {
 			action = "auth.login_totp_enrolled"
 		}
-		return audit.Record(actx, tx, now, audit.Entry{Action: action, EntityType: "admin", EntityID: admin.ID})
+		sess, admin, err = s.openSession(ctx, tx, c.adminID, c.tempPassword && mustChange, ip, userAgent, action, now)
+		return err
 	})
 	if err != nil {
 		return Session{}, Admin{}, err

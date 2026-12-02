@@ -15,6 +15,9 @@ var sessionOps = map[string]bool{
 	"Logout":         true,
 	"GetMe":          true,
 	"ChangePassword": true,
+	"SetupOwnTotp":   true,
+	"ConfirmOwnTotp": true,
+	"DisableOwnTotp": true,
 }
 
 // opPermissions is the x-permission of every other core.yaml operation,

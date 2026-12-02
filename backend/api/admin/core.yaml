@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: tekmaPayamak Admin API — core
-  version: 0.3.0
+  version: 0.4.0
   description: |
     Internal API for the admin panel (Next.js). Served by cmd/api on ADMIN_ADDR
     under /admin/v1. Owner: core session. The admin session generates its client
@@ -13,10 +13,12 @@ info:
 
     Conventions
     - Auth: HttpOnly session cookie `tekma_admin_session` (SameSite=Strict) after
-      password + TOTP. Every non-GET request made with a session must send the
-      header `X-CSRF-Token` equal to `csrfToken` from /auth/me or
-      /auth/totp/verify. The pre-session endpoints (login, TOTP enroll/verify)
-      are exempt.
+      the password, plus a TOTP code when two-step verification applies (the
+      admin turned it on in their account, or the `requireAdminTotp` setting
+      makes it mandatory). Every non-GET request made with a session must send
+      the header `X-CSRF-Token` equal to `csrfToken` from /auth/me, /auth/login
+      (`next = done`) or /auth/totp/verify. The pre-session endpoints (login,
+      TOTP enroll/verify) are exempt.
     - Temporary passwords: an admin created by another admin, or whose password
       was reset by another admin, logs in with a temporary password and gets a
       session with `mustChangePassword = true`. Until /auth/password succeeds,
@@ -106,10 +108,15 @@ paths:
       tags: [auth]
       operationId: login
       security: []
-      summary: Step 1 — verify the password and open a login challenge
+      summary: Verify the password; log in, or open a TOTP challenge
       description: |
-        Always followed by TOTP (enroll on first login or after a reset,
-        otherwise verify). Failed attempts are counted per account and per IP;
+        Two-step verification is optional per admin. `next`:
+        - `done`: the admin has no TOTP and the `requireAdminTotp` setting is
+          off. The session cookie is set and `me` is returned.
+        - `totp_verify`: the admin turned TOTP on; call /auth/totp/verify.
+        - `totp_enroll`: `requireAdminTotp` is on and the admin has no TOTP
+          yet; call /auth/totp/enroll, then /auth/totp/verify.
+        Failed attempts are counted per account and per IP;
         after too many the account is temporarily locked (429
         `too_many_attempts` with Retry-After). 401 `invalid_credentials` does
         not reveal whether the account exists or is disabled. A temporary
@@ -121,7 +128,13 @@ paths:
             schema: { $ref: '#/components/schemas/LoginRequest' }
       responses:
         '200':
-          description: Password accepted; a second factor is required.
+          description: |
+            Password accepted: logged in (`next = done`, check
+            `me.mustChangePassword`) or a second factor is required.
+          headers:
+            Set-Cookie:
+              description: The `tekma_admin_session` cookie, only when `next = done`.
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/LoginChallenge' }
@@ -135,8 +148,9 @@ paths:
       tags: [auth]
       operationId: verifyTotp
       security: []
-      summary: Step 2 — verify the TOTP code and start the session
+      summary: Verify the TOTP code of a login challenge and start the session
       description: |
+        Only after /auth/login answered `totp_verify` or `totp_enroll`.
         Sets the session cookie. Works for both challenge kinds: after
         /auth/totp/enroll the first valid code completes enrollment. Wrong
         code → 401 `invalid_code`; expired or unknown challenge → 401
@@ -211,6 +225,74 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         default: { $ref: '#/components/responses/Problem' }
 
+  /auth/totp/setup:
+    post:
+      tags: [auth]
+      operationId: setupOwnTotp
+      summary: Start turning on two-step verification for your own account
+      description: |
+        Returns a new secret to scan (any earlier unconfirmed one is
+        replaced); nothing changes until /auth/totp/confirm accepts a code
+        from it. Already on → 409 `totp_already_enabled`.
+      responses:
+        '200':
+          description: Secret to scan.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TotpEnrollment' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/totp/confirm:
+    post:
+      tags: [auth]
+      operationId: confirmOwnTotp
+      summary: Turn on two-step verification with the first code
+      description: |
+        Checks `code` against the secret from /auth/totp/setup and turns
+        TOTP on: every later login asks for a code. Wrong code → 422
+        `invalid_code` (not 401, so the UI keeps the session); no setup in
+        progress → 409 `totp_setup_not_started`; already on → 409
+        `totp_already_enabled`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TotpConfirmRequest' }
+      responses:
+        '204': { description: Two-step verification is on. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/totp/disable:
+    post:
+      tags: [auth]
+      operationId: disableOwnTotp
+      summary: Turn off two-step verification for your own account
+      description: |
+        Needs the current password: wrong → 422 `invalid_current_password`,
+        counted like a failed login (the account locks after too many, 429).
+        Not on → 409 `totp_not_enabled`; the `requireAdminTotp` setting is on
+        → 409 `totp_required`. Another admin's TOTP is cleared with
+        /admins/{adminId}/reset-totp instead.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TotpDisableRequest' }
+      responses:
+        '204': { description: Two-step verification is off. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
   /auth/password:
     post:
       tags: [auth]
@@ -261,8 +343,9 @@ paths:
       summary: Create an admin with a temporary password
       description: |
         The temporary password is returned once and expires at
-        `temporaryPasswordExpiresAt`. The new admin must enroll TOTP and change
-        the password at first login (`mustChangePassword`). Duplicate email or
+        `temporaryPasswordExpiresAt`. The new admin must change the password
+        at first login (`mustChangePassword`), and enroll TOTP then if the
+        `requireAdminTotp` setting is on. Duplicate email or
         mobile → 409 `admin_exists`. The creator is recorded: from then on the
         new admin and the creator (and any other admin the creator issued)
         can never decide each other's top-ups or adjustments (409
@@ -342,13 +425,15 @@ paths:
     post:
       tags: [admins]
       operationId: resetAdminTotp
-      summary: Clear an admin's TOTP so they enroll again at next login
+      summary: Clear an admin's TOTP (lost device)
       description: |
-        Revokes all of the target's sessions. Not allowed on oneself (409
-        `self_change_forbidden`).
+        Turns the target's two-step verification off and revokes all of their
+        sessions: they log in with the password alone, or enroll again at the
+        next login when `requireAdminTotp` is on. Not allowed on oneself (409
+        `self_change_forbidden`; use /auth/totp/disable).
       x-permission: admins.manage
       responses:
-        '204': { description: TOTP cleared; the admin must enroll at next login. }
+        '204': { description: TOTP cleared. }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1961,7 +2046,7 @@ components:
       type: apiKey
       in: cookie
       name: tekma_admin_session
-      description: HttpOnly session cookie set by /auth/totp/verify.
+      description: HttpOnly session cookie set by /auth/login (`next = done`) or /auth/totp/verify.
 
   parameters:
     Limit:
@@ -2124,14 +2209,27 @@ components:
         password: { type: string, format: password }
     LoginChallenge:
       type: object
-      required: [challengeId, next, expiresAt]
+      description: Result of /auth/login; see its description for `next`.
+      required: [next]
       properties:
-        challengeId: { type: string }
         next:
           type: string
-          description: '`totp_enroll` on first login or after reset-totp; otherwise `totp_verify`.'
-          enum: [totp_verify, totp_enroll]
-        expiresAt: { type: string, format: date-time }
+          enum: [done, totp_verify, totp_enroll]
+        challengeId: { type: string, description: 'Present unless `next = done`.' }
+        expiresAt: { type: string, format: date-time, description: 'Challenge expiry; present unless `next = done`.' }
+        me:
+          allOf: [{ $ref: '#/components/schemas/Me' }]
+          description: 'Present only when `next = done` (the session started).'
+    TotpConfirmRequest:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string, pattern: '^[0-9]{6}$' }
+    TotpDisableRequest:
+      type: object
+      required: [currentPassword]
+      properties:
+        currentPassword: { type: string, format: password }
     TotpVerifyRequest:
       type: object
       required: [challengeId, code]
@@ -2260,7 +2358,7 @@ components:
         mobile: { type: string, nullable: true }
         roles: { type: array, items: { $ref: '#/components/schemas/RoleName' } }
         status: { $ref: '#/components/schemas/AdminStatus' }
-        totpEnrolled: { type: boolean }
+        totpEnrolled: { type: boolean, description: Two-step verification (TOTP) is on for this admin. }
         mustChangePassword: { type: boolean, description: Holds a temporary password not yet changed. }
         lastLoginAt: { type: string, format: date-time, nullable: true }
         createdAt: { type: string, format: date-time }
@@ -3358,12 +3456,18 @@ components:
     Settings:
       type: object
       description: settings.Settings. PUT replaces all fields.
-      required: [advertisingWindow, defaultDailyMessageLimit, defaultMaxTps, blockLinksOnAdvertising, alertMobiles]
+      required: [advertisingWindow, defaultDailyMessageLimit, defaultMaxTps, blockLinksOnAdvertising, alertMobiles, requireAdminTotp]
       properties:
         advertisingWindow: { $ref: '#/components/schemas/AdvertisingWindow' }
         defaultDailyMessageLimit: { type: integer, format: int64, minimum: 1, description: Messages per Tehran day for tenants without an override. }
         defaultMaxTps: { type: integer, minimum: 1, description: Messages per second for tenants without an override. }
         blockLinksOnAdvertising: { type: boolean, description: Reject advertising-class messages containing a URL. }
+        requireAdminTotp:
+          type: boolean
+          description: |
+            Every admin must use two-step verification (TOTP): an admin
+            without it sets it up at the next login, and nobody can turn
+            theirs off. Default false (each admin chooses in their account).
         alertMobiles:
           type: array
           description: |

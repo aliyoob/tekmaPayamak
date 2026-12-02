@@ -24,6 +24,7 @@ func settingsView(st settings.Settings) coreapi.Settings {
 		DefaultMaxTps:            st.DefaultMaxTPS,
 		BlockLinksOnAdvertising:  st.BlockLinksOnAdvertising,
 		AlertMobiles:             m,
+		RequireAdminTotp:         st.RequireAdminTOTP,
 	}
 }
 
@@ -43,6 +44,7 @@ func (s *Server) UpdateSettings(ctx context.Context, req coreapi.UpdateSettingsR
 		DefaultMaxTPS:            b.DefaultMaxTps,
 		BlockLinksOnAdvertising:  b.BlockLinksOnAdvertising,
 		AlertMobiles:             []string{},
+		RequireAdminTOTP:         b.RequireAdminTotp,
 	}
 	seen := map[string]bool{}
 	for i, m := range b.AlertMobiles {

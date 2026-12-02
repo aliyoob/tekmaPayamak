@@ -307,17 +307,17 @@ func TestLinesAndTestSend(t *testing.T) {
 
 	// Settings, then a test send to a team number.
 	st := root.mustStatus(root.do("GET", "/settings", nil), 200)
-	if st["defaultMaxTps"].(float64) != 50 || len(st["alertMobiles"].([]any)) != 0 {
+	if st["defaultMaxTps"].(float64) != 50 || len(st["alertMobiles"].([]any)) != 0 || st["requireAdminTotp"] != false {
 		t.Fatalf("default settings: %v", st)
 	}
-	if r := root.do("PUT", "/settings", map[string]any{"advertisingWindow": map[string]any{"start": 480, "end": 1500}, "defaultDailyMessageLimit": 10, "defaultMaxTps": 5, "blockLinksOnAdvertising": true, "alertMobiles": []string{}}); r.status != 422 {
+	if r := root.do("PUT", "/settings", map[string]any{"advertisingWindow": map[string]any{"start": 480, "end": 1500}, "defaultDailyMessageLimit": 10, "defaultMaxTps": 5, "blockLinksOnAdvertising": true, "requireAdminTotp": false, "alertMobiles": []string{}}); r.status != 422 {
 		t.Fatalf("bad window: %d", r.status)
 	}
-	if r := root.do("PUT", "/settings", map[string]any{"advertisingWindow": map[string]any{"start": 480, "end": 1320}, "defaultDailyMessageLimit": 10, "defaultMaxTps": 5, "blockLinksOnAdvertising": true, "alertMobiles": []string{"123"}}); r.status != 422 {
+	if r := root.do("PUT", "/settings", map[string]any{"advertisingWindow": map[string]any{"start": 480, "end": 1320}, "defaultDailyMessageLimit": 10, "defaultMaxTps": 5, "blockLinksOnAdvertising": true, "requireAdminTotp": false, "alertMobiles": []string{"123"}}); r.status != 422 {
 		t.Fatalf("bad mobile: %d", r.status)
 	}
 	put := root.mustStatus(root.do("PUT", "/settings", map[string]any{"advertisingWindow": map[string]any{"start": 480, "end": 1320},
-		"defaultDailyMessageLimit": 10, "defaultMaxTps": 5, "blockLinksOnAdvertising": true, "alertMobiles": []string{"0912 000 1111", "989120001111"}}), 200)
+		"defaultDailyMessageLimit": 10, "defaultMaxTps": 5, "blockLinksOnAdvertising": true, "requireAdminTotp": false, "alertMobiles": []string{"0912 000 1111", "989120001111"}}), 200)
 	if am := put["alertMobiles"].([]any); len(am) != 1 || am[0] != "989120001111" {
 		t.Fatalf("settings: %v", put)
 	}

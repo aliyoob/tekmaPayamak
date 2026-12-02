@@ -72,7 +72,8 @@ func (s *Store) Invalidate() {
 func Load(ctx context.Context, q db.Querier) (Settings, error) {
 	st := Defaults()
 	rows, err := q.Query(ctx, `SELECT key, value FROM app_settings WHERE key = ANY($1)`,
-		[]string{KeyAdvertisingWindow, KeyDefaultDailyMessageLimit, KeyDefaultMaxTPS, KeyBlockLinksOnAdvertising, KeyAlertMobiles})
+		[]string{KeyAdvertisingWindow, KeyDefaultDailyMessageLimit, KeyDefaultMaxTPS, KeyBlockLinksOnAdvertising, KeyAlertMobiles,
+			KeyRequireAdminTOTP})
 	if err != nil {
 		return Settings{}, fmt.Errorf("settings: load: %w", err)
 	}
@@ -95,6 +96,8 @@ func Load(ctx context.Context, q db.Querier) (Settings, error) {
 			target = &st.BlockLinksOnAdvertising
 		case KeyAlertMobiles:
 			target = &st.AlertMobiles
+		case KeyRequireAdminTOTP:
+			target = &st.RequireAdminTOTP
 		}
 		if err := json.Unmarshal(raw, target); err != nil {
 			return Settings{}, fmt.Errorf("settings: key %s: %w", key, err)
@@ -134,6 +137,7 @@ func (s *Store) Save(ctx context.Context, tx pgx.Tx, st Settings, adminID string
 		KeyDefaultMaxTPS:            st.DefaultMaxTPS,
 		KeyBlockLinksOnAdvertising:  st.BlockLinksOnAdvertising,
 		KeyAlertMobiles:             st.AlertMobiles,
+		KeyRequireAdminTOTP:         st.RequireAdminTOTP,
 	} {
 		raw, err := json.Marshal(v)
 		if err != nil {

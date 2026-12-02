@@ -37,10 +37,14 @@ set -a; . ./.env; set +a; go run ./cmd/api create-admin -email you@example.com -
 make run-api        # Admin API on 127.0.0.1:8081/admin/v1
 ```
 
-The temporary password is printed once. Login: `POST /auth/login` → (`next =
-totp_enroll`) `POST /auth/totp/enroll` → `POST /auth/totp/verify` sets the cookie and
-returns `Me` with `csrfToken` → `POST /auth/password` (forced change). Break-glass:
-`api reset-admin-password -email … [-reset-totp]`.
+The temporary password is printed once. Login: `POST /auth/login` answers `next = done`
+(cookie set, `me` with `csrfToken`) for an admin without TOTP → `POST /auth/password`
+(forced change). Two-step verification is optional per admin (2026-12-02): an admin
+turns it on from their account (`POST /auth/totp/setup` → `POST /auth/totp/confirm`) and
+off with their password (`POST /auth/totp/disable`); then login answers `totp_verify` →
+`POST /auth/totp/verify`. The `requireAdminTotp` setting (default off) makes it mandatory:
+admins without it get `totp_enroll` → `POST /auth/totp/enroll` → `POST /auth/totp/verify`,
+and nobody can turn it off. Break-glass: `api reset-admin-password -email … [-reset-totp]`.
 
 ### For other sessions
 

@@ -17,14 +17,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"tekmapayamak/internal/app"
 	"tekmapayamak/internal/iam"
 	"tekmapayamak/internal/platform/clock"
 	"tekmapayamak/internal/platform/config"
+	"tekmapayamak/internal/platform/db"
 	"tekmapayamak/internal/platform/dbtest"
 	"tekmapayamak/internal/platform/secretbox"
 	"tekmapayamak/internal/providers"
 	"tekmapayamak/internal/providers/fake"
+	"tekmapayamak/internal/settings"
 )
 
 // coveredOps records every core.yaml operation an integration test called
@@ -193,12 +197,19 @@ func (c *client) mustStatus(r resp, want int) map[string]any {
 	return m
 }
 
-// login runs password → TOTP (enrolling when needed) and stores the CSRF
-// token. It returns the TOTP secret.
+// login runs password → TOTP when the account needs it (enrolling when
+// required by settings) and stores the CSRF token. It returns the TOTP
+// secret ("" when the admin has no TOTP).
 func (c *client) login(identifier, password, totpSecret string) string {
 	t := c.env.t
 	t.Helper()
 	ch := c.mustStatus(c.do("POST", "/auth/login", map[string]any{"identifier": identifier, "password": password}), 200)
+	if ch["next"] == "done" {
+		me := ch["me"].(map[string]any)
+		c.csrf = me["csrfToken"].(string)
+		c.admin = me["admin"].(map[string]any)
+		return ""
+	}
 	id := ch["challengeId"].(string)
 	if ch["next"] == "totp_enroll" {
 		en := c.mustStatus(c.do("POST", "/auth/totp/enroll", map[string]any{"challengeId": id}), 200)
@@ -292,4 +303,37 @@ func registerStubKinds(reg *providers.Registry) {
 		func(providers.Account, providers.FactoryDeps) (providers.Adapter, error) {
 			return stubAdapter{kind: providers.KindSMPP}, nil
 		}, providers.WithConfigCheck(scheck))
+}
+
+// requireTOTP turns the requireAdminTotp setting on or off directly in the
+// database (no admin needed).
+func (e *testEnv) requireTOTP(on bool) {
+	e.t.Helper()
+	ctx := context.Background()
+	err := db.WithTx(ctx, e.app.DB, func(tx pgx.Tx) error {
+		st, err := settings.Load(ctx, tx)
+		if err != nil {
+			return err
+		}
+		st.RequireAdminTOTP = on
+		return settings.NewStore(e.clock).Save(ctx, tx, st, "")
+	})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// enableOwnTOTP turns two-step verification on for the logged-in client
+// through /auth/totp/setup and /auth/totp/confirm and returns the secret.
+func (c *client) enableOwnTOTP() string {
+	c.env.t.Helper()
+	en := c.mustStatus(c.do("POST", "/auth/totp/setup", nil), 200)
+	secret := en["secret"].(string)
+	c.env.clock.Advance(31 * time.Second)
+	code, err := iam.TOTPCode(secret, iam.TOTPStep(c.env.clock.Now()))
+	if err != nil {
+		c.env.t.Fatal(err)
+	}
+	c.mustStatus(c.do("POST", "/auth/totp/confirm", map[string]any{"code": code}), 204)
+	return secret
 }

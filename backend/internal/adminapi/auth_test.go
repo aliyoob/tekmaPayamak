@@ -12,6 +12,7 @@ import (
 
 func TestLoginFlowEndToEnd(t *testing.T) {
 	e := newTestEnv(t)
+	e.requireTOTP(true) // the mandatory-TOTP flow: enroll at first login
 	a, tp, err := e.srv.iam.CreateAdmin(context.Background(), iam.CreateAdminInput{Name: "Root", Email: "root@example.com", Roles: []iam.Role{iam.RoleSuperAdmin}}, "")
 	if err != nil {
 		t.Fatal(err)
@@ -149,6 +150,7 @@ func TestLoginLockoutAndRateLimit(t *testing.T) {
 
 func TestTOTPWrongCodeAndReplay(t *testing.T) {
 	e := newTestEnv(t)
+	e.requireTOTP(true)
 	u := e.bootstrapAdmin("totp@example.com")
 	c := e.newClient()
 	ch := c.mustStatus(c.do("POST", "/auth/login", map[string]any{"identifier": u.email, "password": u.password}), 200)
@@ -288,13 +290,14 @@ func TestAdminManagement(t *testing.T) {
 		t.Fatalf("after reset: %d %s", r.status, r.body)
 	}
 
-	// Reset TOTP → next login enrolls again.
+	// Reset TOTP → two-step verification is off: the next login needs only
+	// the password (requireAdminTotp is off).
 	root.mustStatus(root.do("POST", "/admins/"+finID+"/reset-totp", nil), 204)
 	if r := fc.do("GET", "/auth/me", nil); r.status != 401 {
 		t.Fatalf("session survived totp reset: %d", r.status)
 	}
 	ch := fc.mustStatus(fc.do("POST", "/auth/login", map[string]any{"identifier": "fin@example.com", "password": rp["temporaryPassword"]}), 200)
-	if ch["next"] != "totp_enroll" {
+	if ch["next"] != "done" {
 		t.Fatalf("after totp reset next = %v", ch["next"])
 	}
 

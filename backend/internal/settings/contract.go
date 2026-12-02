@@ -107,6 +107,10 @@ type Settings struct {
 	// AlertMobiles are canonical MSISDNs ("989XXXXXXXXX") that receive
 	// operational alerts (circuit opened, provider credit low, …).
 	AlertMobiles []string
+	// RequireAdminTOTP makes two-step verification (TOTP) mandatory for
+	// every admin: one without it enrolls at the next login and nobody can
+	// turn theirs off. Off by default (each admin chooses).
+	RequireAdminTOTP bool
 }
 
 // Validate checks every field. Core calls it before saving settings.
@@ -131,7 +135,8 @@ func (s Settings) Validate() error {
 // Defaults returns the built-in values Reader.Get uses for keys that were
 // never saved. They are starting points, editable by admins with
 // settings.manage: advertising 08:00–22:00 Tehran, 50,000 messages per day,
-// 50 messages per second, links allowed, no alert recipients.
+// 50 messages per second, links allowed, no alert recipients, two-step
+// verification optional for admins.
 func Defaults() Settings {
 	return Settings{
 		AdvertisingWindow:        Window{Start: 8 * 60, End: 22 * 60},
@@ -151,6 +156,7 @@ const (
 	KeyDefaultMaxTPS            = "default_max_tps"             // JSON number
 	KeyBlockLinksOnAdvertising  = "block_links_on_advertising"  // JSON boolean
 	KeyAlertMobiles             = "alert_mobiles"               // JSON array of canonical MSISDN strings
+	KeyRequireAdminTOTP         = "require_admin_totp"          // JSON boolean
 )
 
 // Reader is the contract other modules (messaging, notify, tenant) use to
