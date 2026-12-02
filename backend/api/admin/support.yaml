@@ -1,0 +1,473 @@
+openapi: 3.0.3
+info:
+  title: tekmaPayamak Admin API — support
+  version: 0.1.0
+  description: |
+    Support part of the internal Admin API (/admin/v1): customer support
+    tickets (the staff queue, answers with attachments, status) and customer
+    line requests (dedicated lines and service-class conversions, followed
+    up with the operator through a checklist). Owner: portal session
+    (messaging agent). Served by cmd/api on ADMIN_ADDR, mounted with
+    `a.AddAdminRoutes("support", …)` inside core's authenticated admin
+    router; the Go server is generated with oapi-codegen (strict server,
+    `nullable-type: true`) into internal/support/supportadmin/supportadmingen.
+
+    This file is self-contained for code generation: it copies `Problem` and
+    `ProblemFieldError` from core.yaml and uses `x-permission` values only from
+    core.yaml's `Permission` enum. All conventions of core.yaml apply:
+    - Auth: the `tekma_admin_session` cookie (plus `X-CSRF-Token` on non-GET
+      requests), established through core's /auth endpoints.
+    - Authorization: every operation carries `x-permission`, the single
+      Permission the caller must hold. Missing it → 403 `forbidden`; no
+      session → 401 `unauthorized`.
+    - Errors: `application/problem+json` (Problem) with a stable `code`: 400
+      `invalid_json` / `invalid_request`, 404 `not_found`, 409 (code on the
+      operation), 413 `payload_too_large`, 422 `validation_failed` (with
+      `errors[]`) or a documented domain code.
+    - PATCH bodies have three states per field: absent = unchanged, `null` =
+      clear (only for fields marked nullable), value = set.
+    - Time: RFC 3339 UTC. IDs: UUID.
+    - Lists: `{items, nextCursor}`; paginated lists take `?limit=&cursor=`,
+      `nextCursor` is null on the last page.
+servers:
+  - url: /admin/v1
+security:
+  - session: []
+tags:
+  - name: tickets
+    description: Customer support tickets.
+  - name: line-requests
+    description: Customer requests for dedicated lines and service conversions.
+
+paths:
+  # ------------------------------------------------------------- tickets
+  /support/tickets:
+    get:
+      tags: [tickets]
+      operationId: listSupportTickets
+      summary: The ticket queue, recently active first
+      x-permission: support.manage
+      parameters:
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/TicketStatus' } }
+        - { name: category, in: query, schema: { $ref: '#/components/schemas/TicketCategory' } }
+        - $ref: '#/components/parameters/TenantIdQuery'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of tickets.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TicketPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /support/tickets/{ticketId}:
+    parameters: [{ $ref: '#/components/parameters/TicketId' }]
+    get:
+      tags: [tickets]
+      operationId: getSupportTicket
+      summary: A ticket with its conversation
+      x-permission: support.manage
+      responses:
+        '200':
+          description: The ticket.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TicketDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /support/tickets/{ticketId}/messages:
+    parameters: [{ $ref: '#/components/parameters/TicketId' }]
+    post:
+      tags: [tickets]
+      operationId: replySupportTicket
+      summary: Answer a ticket (status → answered; the customer is notified)
+      description: |
+        Also answers a closed ticket (it becomes answered). Attachments are
+        uploaded first with uploadSupportAttachment and attached within 24h.
+        An attachment id that is unknown or a customer's upload → 404;
+        already attached or older than 24h → 422 `validation_failed`.
+      x-permission: support.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TicketReply' }
+      responses:
+        '201':
+          description: The ticket after the answer.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TicketDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /support/tickets/{ticketId}/status:
+    parameters: [{ $ref: '#/components/parameters/TicketId' }]
+    post:
+      tags: [tickets]
+      operationId: setSupportTicketStatus
+      summary: Open, mark answered or close a ticket
+      x-permission: support.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TicketStatusChange' }
+      responses:
+        '200':
+          description: The ticket.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TicketDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /support/attachments:
+    post:
+      tags: [tickets]
+      operationId: uploadSupportAttachment
+      summary: Upload a file for an answer (JPEG, PNG or PDF, at most 10 MB)
+      description: The type is detected from the content; anything else → 422 `unsupported_file`.
+      x-permission: support.manage
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/FileUpload' }
+      responses:
+        '201':
+          description: Stored; attach it within 24h.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StoredFile' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /support/attachments/{attachmentId}:
+    parameters: [{ $ref: '#/components/parameters/AttachmentId' }]
+    get:
+      tags: [tickets]
+      operationId: downloadSupportAttachment
+      summary: Download any ticket attachment
+      x-permission: support.manage
+      responses:
+        '200':
+          description: The file (Content-Type is the stored type; Content-Disposition attachment).
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ------------------------------------------------------- line requests
+  /line-requests:
+    get:
+      tags: [line-requests]
+      operationId: listLineRequests
+      summary: Line requests, newest first
+      x-permission: support.manage
+      parameters:
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/LineRequestStatus' } }
+        - { name: open, in: query, description: 'true = only submitted, in_review and waiting_operator (ignored with status).', schema: { type: boolean } }
+        - { name: kind, in: query, schema: { $ref: '#/components/schemas/LineRequestKind' } }
+        - $ref: '#/components/parameters/TenantIdQuery'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of requests.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LineRequestPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /line-requests/{lineRequestId}:
+    parameters: [{ $ref: '#/components/parameters/LineRequestId' }]
+    get:
+      tags: [line-requests]
+      operationId: getLineRequest
+      summary: One line request
+      x-permission: support.manage
+      responses:
+        '200':
+          description: The request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LineRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [line-requests]
+      operationId: updateLineRequest
+      summary: Move an open request, edit its checklist or note
+      description: |
+        Status moves between submitted, in_review and waiting_operator, or to
+        approved / rejected (final; rejected needs `adminNote` → 422
+        `note_required`). `canceled` is the customer's. A closed request →
+        409 `request_closed`. A status change notifies the customer
+        (line_request_updated). Approving does not create or assign the line:
+        do that in Lines (lines.write).
+      x-permission: support.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LineRequestUpdate' }
+      responses:
+        '200':
+          description: The request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LineRequest' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: tekma_admin_session
+      description: HttpOnly session cookie set by /auth/totp/verify.
+
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      description: Page size.
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque `nextCursor` from the previous page.
+      schema: { type: string }
+    TenantIdQuery: { name: tenantId, in: query, schema: { type: string, format: uuid } }
+    TicketId: { name: ticketId, in: path, required: true, schema: { type: string, format: uuid } }
+    AttachmentId: { name: attachmentId, in: path, required: true, schema: { type: string, format: uuid } }
+    LineRequestId: { name: lineRequestId, in: path, required: true, schema: { type: string, format: uuid } }
+
+  responses:
+    BadRequest:
+      description: '`invalid_json`: the body is not a single JSON value of the schema (`errors[].code` names the reason); `invalid_request`: a path/query/header parameter that does not parse.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: '`unauthorized` (no or expired session).'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: '`forbidden` (missing the operation''s x-permission; detail names it) or `password_change_required`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: '`not_found`: the resource in the path (or a referenced id) does not exist.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Conflicts with the current state; `code` is documented on the operation.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PayloadTooLarge:
+      description: '`payload_too_large`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unprocessable:
+      description: '`validation_failed` with `errors[]`, or a domain code documented on the operation.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Problem:
+      description: Any other error (including 500 `internal`).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    # ------------------------------------------------------------ common
+    Problem:
+      type: object
+      description: RFC 9457 problem details (platform/httpx.WriteError).
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, description: 'https://docs.tekmapayamak.ir/errors/<code>' }
+        title: { type: string }
+        status: { type: integer }
+        code: { type: string, description: 'Stable machine code, e.g. invalid_credentials.' }
+        detail: { type: string }
+        instance: { type: string }
+        requestId: { type: string }
+        errors:
+          type: array
+          items: { $ref: '#/components/schemas/ProblemFieldError' }
+    ProblemFieldError:
+      type: object
+      required: [field, code, message]
+      properties:
+        field: { type: string, description: 'JSON field path in the request body, e.g. config.port.' }
+        code: { type: string }
+        message: { type: string }
+    FileUpload:
+      type: object
+      required: [file]
+      properties:
+        file: { type: string, format: binary }
+    StoredFile:
+      type: object
+      required: [id, fileName, contentType, size, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        fileName: { type: string }
+        contentType: { type: string, enum: [image/jpeg, image/png, application/pdf] }
+        size: { type: integer, format: int64 }
+        createdAt: { type: string, format: date-time }
+
+    # ----------------------------------------------------------- tickets
+    TicketCategory:
+      type: string
+      enum: [technical, billing, kyc, lines, other]
+    TicketStatus:
+      type: string
+      description: open = waiting for staff; answered = waiting for the customer.
+      enum: [open, answered, closed]
+    Ticket:
+      type: object
+      required: [id, number, tenantId, subject, category, status, createdAt, lastMessageAt]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: integer, format: int64, description: Human-friendly ticket number. }
+        tenantId: { type: string, format: uuid }
+        subject: { type: string }
+        category: { $ref: '#/components/schemas/TicketCategory' }
+        status: { $ref: '#/components/schemas/TicketStatus' }
+        createdAt: { type: string, format: date-time }
+        lastMessageAt: { type: string, format: date-time }
+    TicketMessage:
+      type: object
+      required: [id, author, authorName, body, attachments, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        author: { type: string, enum: [customer, staff] }
+        authorId: { type: string, format: uuid, nullable: true, description: Customer user or admin. }
+        authorName: { type: string }
+        body: { type: string }
+        attachments: { type: array, items: { $ref: '#/components/schemas/StoredFile' } }
+        createdAt: { type: string, format: date-time }
+    TicketDetail:
+      allOf:
+        - $ref: '#/components/schemas/Ticket'
+        - type: object
+          required: [messages]
+          properties:
+            messages:
+              type: array
+              items: { $ref: '#/components/schemas/TicketMessage' }
+    TicketPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Ticket' } }
+        nextCursor: { type: string, nullable: true }
+    TicketReply:
+      type: object
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 5000 }
+        attachmentIds:
+          type: array
+          maxItems: 5
+          items: { type: string, format: uuid }
+    TicketStatusChange:
+      type: object
+      required: [status]
+      properties:
+        status: { $ref: '#/components/schemas/TicketStatus' }
+
+    # ----------------------------------------------------- line requests
+    LineRequestKind:
+      type: string
+      enum: [dedicated, service_conversion]
+    LineRequestStatus:
+      type: string
+      enum: [submitted, in_review, waiting_operator, approved, rejected, canceled]
+    ChecklistKey:
+      type: string
+      enum: [kyc_level2, company, commitment_letter, consent_list, promissory_note, enamad, operator_approval]
+    LineRequestChecklistItem:
+      type: object
+      required: [key, done]
+      properties:
+        key: { $ref: '#/components/schemas/ChecklistKey' }
+        done: { type: boolean }
+    LineRequest:
+      type: object
+      required: [id, tenantId, kind, status, checklist, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/LineRequestKind' }
+        prefix: { type: string, nullable: true }
+        preferredNumber: { type: string, nullable: true }
+        lineId: { type: string, format: uuid, nullable: true, description: Line to convert (service_conversion). }
+        note: { type: string, nullable: true, description: The customer's note. }
+        status: { $ref: '#/components/schemas/LineRequestStatus' }
+        adminNote: { type: string, nullable: true, description: Shown to the customer. }
+        checklist:
+          type: array
+          items: { $ref: '#/components/schemas/LineRequestChecklistItem' }
+        createdBy: { type: string, format: uuid, nullable: true, description: The customer user. }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    LineRequestPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/LineRequest' } }
+        nextCursor: { type: string, nullable: true }
+    LineRequestUpdate:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [submitted, in_review, waiting_operator, approved, rejected]
+        checklist:
+          type: array
+          maxItems: 7
+          items: { $ref: '#/components/schemas/LineRequestChecklistItem' }
+        adminNote: { type: string, maxLength: 1000, nullable: true }

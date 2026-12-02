@@ -270,6 +270,15 @@ func (s *Service) Get(ctx context.Context, tenantID, id string) (Detail, error) 
 	return s.detail(ctx, s.DB, t)
 }
 
+// AdminGet returns any ticket with its conversation.
+func (s *Service) AdminGet(ctx context.Context, id string) (Detail, error) {
+	t, err := ticket(ctx, s.DB, "", id, false)
+	if err != nil {
+		return Detail{}, err
+	}
+	return s.detail(ctx, s.DB, t)
+}
+
 // Filter narrows a ticket list.
 type Filter struct {
 	TenantID string // "" = every tenant (staff)
