@@ -1,10 +1,14 @@
 package portalapi
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"tekmapayamak/internal/billing"
+	"tekmapayamak/internal/platform/ids"
 )
 
 func TestWalletPaymentsAPI(t *testing.T) {
@@ -18,6 +22,28 @@ func TestWalletPaymentsAPI(t *testing.T) {
 	}
 	pl := c.must(c.do(http.MethodGet, "/price-list", nil), http.StatusOK)
 	if _, ok := pl["items"].([]any); !ok {
+		t.Fatalf("price list = %v", pl)
+	}
+	// With a default list and a 10% VAT + 40 rial levy rate.
+	ctx := context.Background()
+	pricing := env.app.KYC().Pricing
+	if _, err := pricing.CreatePriceList(ctx, "پایه", true, time.Time{}, []billing.Item{
+		{Channel: billing.ChannelSMS, Operator: "any", Encoding: "any", LineClass: "any", Unit: 1000},
+		{Channel: billing.ChannelVoiceTTS, Operator: "any", Encoding: "any", LineClass: "any", Unit: 2000},
+	}, ids.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pricing.CreateTaxRate(ctx, time.Time{}, 1000, 40, "", ids.NewString()); err != nil {
+		t.Fatal(err)
+	}
+	pl = c.must(c.do(http.MethodGet, "/price-list", nil), http.StatusOK)
+	rows := map[string]map[string]any{}
+	for _, it := range listOf(pl, "items") {
+		rows[it["channel"].(string)] = it
+	}
+	if pl["name"] != "پایه" || pl["vatPercent"] != 10.0 || pl["levyPerPart"] != 40.0 ||
+		rows["sms"]["unitNet"] != 1000.0 || rows["sms"]["unitVat"] != 100.0 || rows["sms"]["levy"] != 40.0 || rows["sms"]["unitTotal"] != 1140.0 ||
+		rows["voice_tts"]["levy"] != 0.0 || rows["voice_tts"]["unitTotal"] != 2200.0 {
 		t.Fatalf("price list = %v", pl)
 	}
 

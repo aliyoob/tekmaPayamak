@@ -8,6 +8,9 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+
+	"tekmapayamak/internal/kyc"
+	"tekmapayamak/internal/portalapi/portalgen"
 )
 
 var (
@@ -258,6 +261,39 @@ func TestKycCompanyAPI(t *testing.T) {
 	if co["status"] != "active" || co["signatoryMatch"] != true || co["name"] == nil || co["economicCode"] != "411111111111" ||
 		kycStep(st, "company", 2) != "done" || kycStep(st, "liveness", 2) != "current" {
 		t.Fatalf("company verified = %v", st)
+	}
+
+	// A commitment challenge locked by wrong codes answers 429.
+	ch := c.must(c.do(http.MethodPost, "/kyc/commitment", nil), http.StatusAccepted)
+	code := env.outboxCode("09121000321")
+	wrong := "00000"
+	if code == wrong {
+		wrong = "11111"
+	}
+	for i := 0; ; i++ {
+		r := c.do(http.MethodPost, "/kyc/commitment", map[string]any{"challengeId": ch["challengeId"], "code": wrong})
+		if r.status == http.StatusTooManyRequests {
+			if r.code() != "too_many_attempts" || r.header.Get("Retry-After") == "" || i == 0 {
+				t.Fatalf("locked challenge: %d %s %v", r.status, r.body, r.header)
+			}
+			break
+		}
+		if r.status != 401 || r.code() != "invalid_code" || i > 10 {
+			t.Fatalf("wrong code %d: %d %s", i, r.status, r.body)
+		}
+	}
+	if r := c.do(http.MethodPost, "/kyc/commitment", map[string]any{"challengeId": ch["challengeId"], "code": code}); r.status != 429 {
+		t.Fatalf("right code on a locked challenge: %d %s", r.status, r.body)
+	}
+}
+
+// TestKycReasonCodesMatchSpec: every kyc.Reason is a KycReasonCode of the
+// portal spec.
+func TestKycReasonCodesMatchSpec(t *testing.T) {
+	for _, r := range kyc.AllReasons() {
+		if !portalgen.KycReasonCode(r).Valid() {
+			t.Errorf("reason %s is not in the portal spec", r)
+		}
 	}
 }
 
