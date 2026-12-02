@@ -30,6 +30,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"tekmapayamak/internal/platform/db"
 	"tekmapayamak/internal/platform/ids"
 	"tekmapayamak/internal/platform/migrate"
 )
@@ -87,6 +88,7 @@ func New(t testing.TB) *pgxpool.Pool {
 	})
 
 	poolCfg.ConnConfig.Database = name
+	db.UTCTimes(poolCfg) // like db.Open
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		t.Fatalf("dbtest: pool: %v", err)

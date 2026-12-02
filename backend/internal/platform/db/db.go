@@ -9,9 +9,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -23,12 +25,14 @@ type Querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// Open creates a pool and verifies connectivity.
+// Open creates a pool and verifies connectivity. Its connections scan
+// timestamptz values in UTC (UTCTimes).
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, fmt.Errorf("db: parse config: %w", err)
 	}
+	UTCTimes(cfg)
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("db: create pool: %w", err)
@@ -38,6 +42,26 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("db: ping: %w", err)
 	}
 	return pool, nil
+}
+
+// UTCTimes makes every connection of cfg scan timestamptz values (and
+// arrays of them) as time.Time in UTC, the convention for times in Go
+// code. pgx's default is the host's local zone, so without it what the
+// APIs and logs show depended on the server's TZ (e.g. +03:30 on a Tehran
+// host, Z elsewhere). The instant is unchanged; Jalali and Tehran-time
+// logic converts explicitly (platform/jalali). It wraps cfg.AfterConnect.
+func UTCTimes(cfg *pgxpool.Config) {
+	prev := cfg.AfterConnect
+	cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		m := conn.TypeMap()
+		tz := &pgtype.Type{Name: "timestamptz", OID: pgtype.TimestamptzOID, Codec: &pgtype.TimestamptzCodec{ScanLocation: time.UTC}}
+		m.RegisterType(tz)
+		m.RegisterType(&pgtype.Type{Name: "_timestamptz", OID: pgtype.TimestamptzArrayOID, Codec: &pgtype.ArrayCodec{ElementType: tz}})
+		if prev != nil {
+			return prev(ctx, conn)
+		}
+		return nil
+	}
 }
 
 // WithTx runs fn inside a transaction. It commits when fn returns nil and
