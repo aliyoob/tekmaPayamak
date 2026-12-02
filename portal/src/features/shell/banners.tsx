@@ -50,7 +50,8 @@ export function ShellBanners({ me }: { me: Me }) {
     );
   }
 
-  if (alerts.has('low_balance') && hasPermission(me, 'wallet.read')) {
+  // Below level 1 the wallet cannot be topped up yet: the KYC banner says what to do.
+  if (alerts.has('low_balance') && account.kycLevel >= 1 && hasPermission(me, 'wallet.read')) {
     items.push(
       <Banner
         key="low-balance"
