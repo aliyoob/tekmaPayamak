@@ -8,12 +8,13 @@ export
 GO ?= go
 
 # Per-session isolation: "<database> <port prefix>". Every port a session
-# uses is <prefix><offset> (offsets in .env.example), e.g. core 8080-8085.
+# uses is <prefix><offset> (offsets in .env.example), e.g. core 8080-8087.
 SESSION_core         := tekma_core_dev 80
 SESSION_messaging    := tekma_msg_dev 81
 SESSION_pishgamrayan := tekma_pishgam_dev 82
 SESSION_smpp         := tekma_smpp_dev 83
 SESSION_integrator   := tekma_int_dev 84
+SESSION_portal       := tekma_portal_dev 85
 
 # Database name and a maintenance URL on the SAME server/user/options as
 # DATABASE_URL (database "postgres", pgxpool-only pool_* params removed so
@@ -37,13 +38,13 @@ SMSCSIM_CONTROL_ADDR ?= $(patsubst %85,%86,$(SMSCSIM_ADDR))
 help: ## list targets
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  %-18s %s\n",$$1,$$2}'
 
-env: ## create .env for your session: make env session=core|messaging|pishgamrayan|smpp|integrator
+env: ## create .env for your session: make env session=core|messaging|pishgamrayan|smpp|integrator|portal
 	@if [ -f .env ]; then echo ".env exists (delete it to regenerate)"; exit 0; fi; \
 	set -- $(SESSION_$(session)); \
-	if [ $$# -ne 2 ]; then echo "usage: make env session=<core|messaging|pishgamrayan|smpp|integrator>"; exit 1; fi; \
+	if [ $$# -ne 2 ]; then echo "usage: make env session=<core|messaging|pishgamrayan|smpp|integrator|portal>"; exit 1; fi; \
 	key=$$($(GO) run ./cmd/api genkey) || exit 1; \
 	sed -e "s#__GENERATED__#$$key#" -e "s#__DB__#$$1#g" -e "s#__PP__#$$2#g" .env.example > .env \
-		&& echo "wrote .env for session $(session): database $$1, ports $${2}80-$${2}86"
+		&& echo "wrote .env for session $(session): database $$1, ports $${2}80-$${2}87"
 
 db: ## create the database named in DATABASE_URL on DATABASE_URL's server (idempotent)
 	@test -n "$(DB_URL_OK)" || { echo "DATABASE_URL must be a postgres:// URL; run 'make env session=<name>'"; exit 1; }
@@ -59,7 +60,7 @@ migrate: ## apply goose (out-of-order allowed) + River migrations
 migrate-status: ## list goose migrations
 	$(GO) run ./cmd/api migrate-status
 
-run-api: ## run admin (ADMIN_ADDR) + public (PUBLIC_ADDR) APIs
+run-api: ## run admin (ADMIN_ADDR) + public (PUBLIC_ADDR) + portal (PORTAL_ADDR) APIs
 	$(GO) run ./cmd/api
 
 run-worker: ## run background workers (River leader)

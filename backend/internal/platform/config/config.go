@@ -93,6 +93,33 @@ type Config struct {
 	// environment.
 	GatewayMetricsAddr string
 
+	// PortalAddr (PORTAL_ADDR, optional) serves the customer portal API
+	// (/portal/v1, internal/portalapi) from cmd/api; empty = not served. A
+	// host:port listen address like PublicAddr. The portal web app (Next.js,
+	// portal/) proxies /portal/v1 to it at request time.
+	PortalAddr string
+	// PortalTrustedProxies (PORTAL_TRUSTED_PROXIES) is the same as
+	// AdminTrustedProxies for the portal API: the portal's Next server and the
+	// TLS proxy in front of it.
+	PortalTrustedProxies []netip.Prefix
+	// PortalPublicURL (PORTAL_PUBLIC_URL) is the absolute origin of the portal
+	// web app as customers reach it (e.g. https://panel.tekmapayamak.ir). It
+	// builds payment gateway return URLs and links in emails and SMS. Empty =
+	// http://localhost:3001 in dev/test; required (https) in staging/prod when
+	// PortalAddr is set.
+	PortalPublicURL string
+	// PaymentGateway (PAYMENT_GATEWAY) selects the online top-up gateway
+	// adapter (internal/payments): "" = online top-up disabled (bank transfer
+	// receipts only), "fake" = the simulator (dev/test only). Real gateways
+	// (zibal, vandar) are added in sprint 6; dev and test never call them.
+	PaymentGateway string
+	// KYCProvider (KYC_PROVIDER) selects the identity inquiry adapter
+	// (internal/kyc): "" = no automatic checks (every case goes to manual
+	// review), "fake" = the scriptable simulator (dev/test only). Real
+	// providers (jibit, zibal) are added in sprint 6; dev and test never call
+	// them.
+	KYCProvider string
+
 	// LogLevel is one of debug|info|warn|warning|error (case-insensitive).
 	LogLevel string
 	// LogFormat is json|text.
@@ -148,6 +175,10 @@ func Load() (Config, error) {
 		PublicAddr:               getenv("PUBLIC_ADDR", ":8080"),
 		AdminAddr:                getenv("ADMIN_ADDR", "127.0.0.1:8081"),
 		GatewayMetricsAddr:       os.Getenv("GATEWAY_METRICS_ADDR"),
+		PortalAddr:               os.Getenv("PORTAL_ADDR"),
+		PortalPublicURL:          strings.TrimRight(strings.TrimSpace(os.Getenv("PORTAL_PUBLIC_URL")), "/"),
+		PaymentGateway:           strings.TrimSpace(os.Getenv("PAYMENT_GATEWAY")),
+		KYCProvider:              strings.TrimSpace(os.Getenv("KYC_PROVIDER")),
 		LogLevel:                 getenv("LOG_LEVEL", "info"),
 		LogFormat:                getenv("LOG_FORMAT", "json"),
 		SecretboxKeys:            os.Getenv("SECRETBOX_KEYS"),
@@ -164,6 +195,9 @@ func Load() (Config, error) {
 		errs = append(errs, err)
 	}
 	if c.PublicTrustedProxies, err = prefixListEnv("PUBLIC_TRUSTED_PROXIES"); err != nil {
+		errs = append(errs, err)
+	}
+	if c.PortalTrustedProxies, err = prefixListEnv("PORTAL_TRUSTED_PROXIES"); err != nil {
 		errs = append(errs, err)
 	}
 	if c.ShutdownTimeout, err = durationEnv("SHUTDOWN_TIMEOUT", DefaultShutdownTimeout); err != nil {
@@ -220,6 +254,33 @@ func (c Config) Validate() error {
 	if c.GatewayMetricsAddr != "" {
 		if _, err := listenHost("GATEWAY_METRICS_ADDR", c.GatewayMetricsAddr); err != nil {
 			errs = append(errs, err)
+		}
+	}
+	if c.PortalAddr != "" {
+		if _, err := listenHost("PORTAL_ADDR", c.PortalAddr); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if c.PortalPublicURL != "" {
+		u, err := url.Parse(c.PortalPublicURL)
+		switch {
+		case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/"):
+			errs = append(errs, fmt.Errorf("PORTAL_PUBLIC_URL: %q is not an absolute http(s) origin", c.PortalPublicURL))
+		case c.IsProdLike() && u.Scheme != "https":
+			errs = append(errs, fmt.Errorf("PORTAL_PUBLIC_URL: must use https in %s", c.Env))
+		}
+	} else if c.IsProdLike() && c.PortalAddr != "" {
+		errs = append(errs, fmt.Errorf("PORTAL_PUBLIC_URL is required in %s when PORTAL_ADDR is set", c.Env))
+	}
+	for _, v := range []struct{ name, value string }{{"PAYMENT_GATEWAY", c.PaymentGateway}, {"KYC_PROVIDER", c.KYCProvider}} {
+		switch v.value {
+		case "":
+		case "fake":
+			if c.IsProdLike() {
+				errs = append(errs, fmt.Errorf("%s: the fake simulator is refused in %s", v.name, c.Env))
+			}
+		default:
+			errs = append(errs, fmt.Errorf("%s: unknown value %q (want empty or fake; real adapters are not built yet)", v.name, v.value))
 		}
 	}
 	if c.ShutdownTimeout <= 0 {
@@ -337,6 +398,15 @@ func isInternalHost(host string) bool {
 		addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() ||
 		addr.IsInterfaceLocalMulticast() || addr.IsMulticast() ||
 		sharedAddressSpace.Contains(addr)
+}
+
+// PortalOrigin is PortalPublicURL, or http://localhost:3001 (the portal's
+// next dev port) when it is unset.
+func (c Config) PortalOrigin() string {
+	if c.PortalPublicURL != "" {
+		return c.PortalPublicURL
+	}
+	return "http://localhost:3001"
 }
 
 // IsProdLike reports whether the environment handles real traffic.
