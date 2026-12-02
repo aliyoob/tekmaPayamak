@@ -243,9 +243,16 @@ func (s *server) ListMessages(ctx context.Context, req publicgen.ListMessagesReq
 		f.RequestID = q.RequestId.String()
 	}
 	if q.Status != nil {
+		if !q.Status.Valid() {
+			return nil, messaging.InvalidQueryParam("status", "invalid_value", "unknown message status")
+		}
 		f.Status = providers.Status(*q.Status)
 	}
-	msgs, next, err := s.svc.Messages.ListMessages(ctx, f, page(q.Cursor, q.Limit))
+	pg, err := messaging.PageOf(q.Cursor, q.Limit)
+	if err != nil {
+		return nil, err
+	}
+	msgs, next, err := s.svc.Messages.ListMessages(ctx, f, pg)
 	if err != nil {
 		return nil, mapErr(err, "message")
 	}
@@ -306,8 +313,12 @@ func (s *server) ListInbound(ctx context.Context, req publicgen.ListInboundReque
 		return publicgen.ListInbound200JSONResponse(publicgen.InboundList{Items: []publicgen.InboundMessage{},
 			NextCursor: nullStr("")}), nil
 	}
+	pg, err := messaging.PageOf(q.Cursor, q.Limit)
+	if err != nil {
+		return nil, err
+	}
 	items, next, err := s.svc.Inbound.List(ctx, inbound.Filter{TenantID: p.TenantID, Line: str(q.Line), From: q.From, To: q.To},
-		page(q.Cursor, q.Limit))
+		pg)
 	if err != nil {
 		return nil, mapErr(err, "inbound message")
 	}
@@ -383,14 +394,6 @@ func (s *server) ListTemplates(ctx context.Context, _ publicgen.ListTemplatesReq
 }
 
 // ---- helpers
-
-func page(cursor *string, limit *int) messaging.Page {
-	p := messaging.Page{Cursor: str(cursor)}
-	if limit != nil {
-		p.Limit = *limit
-	}
-	return p
-}
 
 func nullStr(s string) nullable.Nullable[string] {
 	if s == "" {

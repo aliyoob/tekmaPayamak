@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -113,6 +114,7 @@ func unprocessable(code, title string) *httpx.Error {
 // mapErr turns domain errors into problems.
 func mapErr(err error, what string) error {
 	var he *httpx.Error
+	var cre *messaging.ContentRuleError
 	switch {
 	case errors.As(err, &he):
 		return he
@@ -123,6 +125,11 @@ func mapErr(err error, what string) error {
 	case errors.Is(err, messaging.ErrInvalidMSISDN):
 		return &httpx.Error{Status: http.StatusUnprocessableEntity, Code: messaging.CodeValidation, Title: "Validation failed",
 			Fields: []httpx.FieldError{{Field: "msisdn", Code: "invalid_number", Message: "not an Iranian mobile number"}}}
+	case errors.As(err, &cre):
+		return &httpx.Error{Status: http.StatusUnprocessableEntity, Code: messaging.CodeValidation, Title: "Validation failed",
+			Fields: []httpx.FieldError{{Field: cre.Field, Code: cre.Code, Message: cre.Message}}}
+	case isUnknownReference(err):
+		return unknownReference(err)
 	case errors.Is(err, messaging.ErrInvalidContentRule), errors.Is(err, routing.ErrInvalidRule), errors.Is(err, webhooks.ErrInvalidInput):
 		return &httpx.Error{Status: http.StatusUnprocessableEntity, Code: messaging.CodeValidation, Title: "Validation failed", Detail: err.Error()}
 	case errors.Is(err, webhooks.ErrInvalidURL):
@@ -135,15 +142,25 @@ func mapErr(err error, what string) error {
 	return err
 }
 
-func page(cursor *string, limit *int) messaging.Page {
-	p := messaging.Page{}
-	if cursor != nil {
-		p.Cursor = *cursor
+// isUnknownReference reports whether err is a foreign key violation on a
+// tenant or provider account reference: the request named a tenantId or
+// accountId that does not exist (e.g. an opt-out, webhook endpoint or
+// routing rule for an unknown tenant). Other foreign key violations are
+// internal errors and stay 500.
+func isUnknownReference(err error) bool {
+	c, ok := db.ForeignKeyViolation(err)
+	return ok && (strings.HasSuffix(c, "_tenant_id_fkey") || strings.HasSuffix(c, "_account_id_fkey"))
+}
+
+// unknownReference is the 422 answer for isUnknownReference errors.
+func unknownReference(err error) error {
+	c, _ := db.ForeignKeyViolation(err)
+	f := httpx.FieldError{Field: "tenantId", Code: "unknown_tenant", Message: "no tenant has this id"}
+	if strings.HasSuffix(c, "_account_id_fkey") {
+		f = httpx.FieldError{Field: "accountId", Code: "unknown_account", Message: "no provider account has this id"}
 	}
-	if limit != nil {
-		p.Limit = *limit
-	}
-	return p
+	return &httpx.Error{Status: http.StatusUnprocessableEntity, Code: messaging.CodeValidation, Title: "Validation failed",
+		Fields: []httpx.FieldError{f}}
 }
 
 func uid(s string) uuid.UUID {
@@ -215,9 +232,16 @@ func (s *Server) ListMessages(ctx context.Context, req msgadmingen.ListMessagesR
 		f.Recipient = *q.Recipient
 	}
 	if q.Status != nil {
+		if !q.Status.Valid() {
+			return nil, messaging.InvalidQueryParam("status", "invalid_value", "unknown message status")
+		}
 		f.Status = providers.Status(*q.Status)
 	}
-	msgs, next, err := s.Messages.ListMessages(ctx, f, page(q.Cursor, q.Limit))
+	pg, err := messaging.PageOf(q.Cursor, q.Limit)
+	if err != nil {
+		return nil, err
+	}
+	msgs, next, err := s.Messages.ListMessages(ctx, f, pg)
 	if err != nil {
 		return nil, mapErr(err, "message")
 	}
@@ -227,8 +251,12 @@ func (s *Server) ListMessages(ctx context.Context, req msgadmingen.ListMessagesR
 // ListAmbiguousMessages implements msgadmingen.StrictServerInterface.
 func (s *Server) ListAmbiguousMessages(ctx context.Context, req msgadmingen.ListAmbiguousMessagesRequestObject) (msgadmingen.ListAmbiguousMessagesResponseObject, error) {
 	q := req.Params
+	pg, err := messaging.PageOf(q.Cursor, q.Limit)
+	if err != nil {
+		return nil, err
+	}
 	msgs, next, err := s.Messages.ListMessages(ctx, messaging.MessageFilter{TenantID: optUUID(q.TenantId),
-		AccountID: optUUID(q.AccountId), Status: providers.StatusAmbiguous}, page(q.Cursor, q.Limit))
+		AccountID: optUUID(q.AccountId), Status: providers.StatusAmbiguous}, pg)
 	if err != nil {
 		return nil, mapErr(err, "message")
 	}
@@ -300,8 +328,12 @@ func toAdminRequest(r messaging.RequestSummary) msgadmingen.AdminMessageRequest 
 // ListMessageRequests implements msgadmingen.StrictServerInterface.
 func (s *Server) ListMessageRequests(ctx context.Context, req msgadmingen.ListMessageRequestsRequestObject) (msgadmingen.ListMessageRequestsResponseObject, error) {
 	q := req.Params
+	pg, err := messaging.PageOf(q.Cursor, q.Limit)
+	if err != nil {
+		return nil, err
+	}
 	rs, next, err := s.Messages.ListRequests(ctx, messaging.RequestFilter{TenantID: optUUID(q.TenantId), From: q.From, To: q.To},
-		page(q.Cursor, q.Limit))
+		pg)
 	if err != nil {
 		return nil, mapErr(err, "message request")
 	}
@@ -337,7 +369,11 @@ func (s *Server) ListInboundMessages(ctx context.Context, req msgadmingen.ListIn
 	if q.Line != nil {
 		f.Line = *q.Line
 	}
-	items, next, err := s.Inbound.List(ctx, f, page(q.Cursor, q.Limit))
+	pg, err := messaging.PageOf(q.Cursor, q.Limit)
+	if err != nil {
+		return nil, err
+	}
+	items, next, err := s.Inbound.List(ctx, f, pg)
 	if err != nil {
 		return nil, mapErr(err, "inbound message")
 	}
@@ -363,7 +399,11 @@ func (s *Server) ListBlacklist(ctx context.Context, req msgadmingen.ListBlacklis
 	if q.Msisdn != nil {
 		prefix = *q.Msisdn
 	}
-	es, next, err := s.Messages.ListBlacklist(ctx, s.DB, prefix, page(q.Cursor, q.Limit))
+	pg, err := messaging.PageOf(q.Cursor, q.Limit)
+	if err != nil {
+		return nil, err
+	}
+	es, next, err := s.Messages.ListBlacklist(ctx, s.DB, prefix, pg)
 	if err != nil {
 		return nil, mapErr(err, "blacklist entry")
 	}
@@ -420,7 +460,11 @@ func (s *Server) ListOptouts(ctx context.Context, req msgadmingen.ListOptoutsReq
 	if q.Msisdn != nil {
 		number = *q.Msisdn
 	}
-	os, next, err := s.Messages.ListOptOuts(ctx, s.DB, optUUID(q.TenantId), number, page(q.Cursor, q.Limit))
+	pg, err := messaging.PageOf(q.Cursor, q.Limit)
+	if err != nil {
+		return nil, err
+	}
+	os, next, err := s.Messages.ListOptOuts(ctx, s.DB, optUUID(q.TenantId), number, pg)
 	if err != nil {
 		return nil, mapErr(err, "opt-out")
 	}
@@ -803,7 +847,10 @@ func eventStrings(evs []msgadmingen.WebhookEvent) []string {
 // ListWebhookEndpoints implements msgadmingen.StrictServerInterface.
 func (s *Server) ListWebhookEndpoints(ctx context.Context, req msgadmingen.ListWebhookEndpointsRequestObject) (msgadmingen.ListWebhookEndpointsResponseObject, error) {
 	q := req.Params
-	p := page(q.Cursor, q.Limit)
+	p, err := messaging.PageOf(q.Cursor, q.Limit)
+	if err != nil {
+		return nil, err
+	}
 	es, next, err := s.Webhooks.ListEndpoints(ctx, optUUID(q.TenantId), p.Cursor, p.Limit)
 	if err != nil {
 		return nil, mapErr(err, "webhook endpoint")
@@ -894,9 +941,15 @@ func (s *Server) ListWebhookDeliveries(ctx context.Context, req msgadmingen.List
 	q := req.Params
 	f := webhooks.DeliveryFilter{EndpointID: optUUID(q.EndpointId), TenantID: optUUID(q.TenantId)}
 	if q.Status != nil {
+		if !q.Status.Valid() {
+			return nil, messaging.InvalidQueryParam("status", "invalid_value", "unknown webhook delivery status")
+		}
 		f.Status = string(*q.Status)
 	}
-	p := page(q.Cursor, q.Limit)
+	p, err := messaging.PageOf(q.Cursor, q.Limit)
+	if err != nil {
+		return nil, err
+	}
 	ds, next, err := s.Webhooks.ListDeliveries(ctx, f, p.Cursor, p.Limit)
 	if err != nil {
 		return nil, mapErr(err, "webhook delivery")

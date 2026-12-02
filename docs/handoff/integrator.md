@@ -66,7 +66,7 @@ admin).
 
 | # | Request | Status |
 |---|---|---|
-| S1 | `GATEWAY_METRICS_ADDR` in `platform/config` | **Done** — `Cfg.GatewayMetricsAddr` (optional, `host:port`, validated by `Load`). **Follow-up (smpp):** `cmd/smpp-gateway` still reads `os.Getenv`; switch it to `a.Cfg.GatewayMetricsAddr`. |
+| S1 | `GATEWAY_METRICS_ADDR` in `platform/config` | **Done** — `Cfg.GatewayMetricsAddr` (optional, `host:port`, validated by `Load`). `cmd/smpp-gateway` now reads `a.Cfg.GatewayMetricsAddr`. |
 | S2 | An `App.SMPP` field instead of the package-level map in `wire_smpp.go` | **Deferred** — behaviour-neutral refactor of `app.go` + `wire_smpp.go`; do it the next time `app.go` changes. |
 | S3 | `StartWorkers` returns `ErrNoWorkers` while no module registers a worker | **No change needed** — messaging registers workers unconditionally, so every working process starts River. |
 | S4 | New `go.mod` dependencies (`gosmpp`, `x/time`, oapi runtime/nullable, `yaml.v3`) | **Merged** — `go build ./...` and the suites pass. |
@@ -90,10 +90,11 @@ admin).
 
 - **messaging — unknown tenant ids in admin writes.** `AddOptout`, `CreateWebhookEndpoint`
   and routing rules with a `tenantId` that does not exist used to store an orphan; with the
-  FKs they now fail with SQLSTATE 23503, which `msgadmin.mapErr` turns into a 500. Check the
-  tenant first (`a.Tenants.Get` → 422 `validation_failed` on `tenantId`, or 404) or map the
-  FK violation; core's handlers already check (`tenantMustExist`, `accountMustExist`,
-  `priceListExists`).
+  FKs they failed with SQLSTATE 23503, which `msgadmin.mapErr` turned into a 500.
+  **Done:** `msgadmin.mapErr` maps a violation of a `*_tenant_id_fkey` / `*_account_id_fkey`
+  constraint (`db.ForeignKeyViolation`) to 422 `validation_failed` with
+  `errors[0] = {field: tenantId, code: unknown_tenant}` (or `accountId` / `unknown_account`);
+  other FK violations stay 500 (they are bugs). Asserted in `msgadmin` `TestAdminEndpoints`.
 - **messaging — devcore.** Its `Create*` helpers now insert inert shadow rows into the real
   core tables (`devcore/shadow.go`) so `flowtest` and `msgadmin` tests satisfy the FKs; move
   those tests to the real core services and delete devcore.
@@ -193,8 +194,12 @@ failure the tail is printed.
 | B2 | `recipients` on public and admin message requests counted rejected recipients (spec: "Messages created"). | `messaging.Request.Created()` (= recipients − rejected) used by `publicapi` and `msgadmin`; asserted by the publicapi e2e test and the system test. |
 | B3 | Times read from PostgreSQL were in the host's zone (`+03:30` on a Tehran host) in messaging's admin and public responses, while core answered UTC. | `db.UTCTimes` (registered by `db.Open` and `dbtest.New`) scans `timestamptz` and arrays of it as UTC; `platform/db` `TestTimesScanInUTC`. |
 
-Open from the admin findings (messaging): invalid-regex content rule without `errors[]`;
-messaging list query parameters not validated (`status=BOGUS`, `limit=500`).
+From the admin findings (messaging), **done** afterwards: a content rule validation error
+is a `messaging.ContentRuleError` and answers 422 with `errors[0].field` (`pattern` /
+`invalid_regex` for a bad regex); list query parameters outside the specs answer 400
+`invalid_request` naming the parameter — `limit` outside 1..200 (`messaging.PageOf`, used by
+`msgadmin` and `publicapi`) and an unknown `status` enum value. A date without a time in
+`from`/`to` is still accepted as midnight UTC (oapi-codegen's binder).
 
 Verification: `make check` and
 `TEST_DATABASE_URL=postgres://localhost:5432/postgres?sslmode=disable make test-integration`

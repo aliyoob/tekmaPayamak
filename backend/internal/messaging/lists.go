@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"tekmapayamak/internal/platform/db"
+	"tekmapayamak/internal/platform/httpx"
 	"tekmapayamak/internal/platform/ids"
 	"tekmapayamak/internal/platform/jalali"
 	"tekmapayamak/internal/platform/msisdn"
@@ -37,6 +38,36 @@ type OptOut struct {
 type Page struct {
 	Cursor string
 	Limit  int
+}
+
+// MaxPageLimit is the largest page size the list endpoints accept
+// (the specs' `limit` parameter: 1..200, default 50).
+const MaxPageLimit = 200
+
+// PageOf builds the Page of a list request's cursor and limit query
+// parameters. A limit outside 1..MaxPageLimit is a 400 invalid_request
+// naming the parameter (the generated servers do not enforce the specs'
+// bounds), rather than being silently clamped.
+func PageOf(cursor *string, limit *int) (Page, error) {
+	p := Page{}
+	if cursor != nil {
+		p.Cursor = *cursor
+	}
+	if limit != nil {
+		if *limit < 1 || *limit > MaxPageLimit {
+			return Page{}, InvalidQueryParam("limit", "out_of_range", fmt.Sprintf("must be between 1 and %d", MaxPageLimit))
+		}
+		p.Limit = *limit
+	}
+	return p, nil
+}
+
+// InvalidQueryParam is the 400 invalid_request answer for a query
+// parameter the spec does not allow (an unknown enum value, a limit out of
+// range).
+func InvalidQueryParam(name, code, message string) *httpx.Error {
+	return httpx.BadRequest(httpx.CodeInvalidRequest, "Invalid query parameter",
+		httpx.FieldError{Field: name, Code: code, Message: message})
 }
 
 func (p Page) limit() int {

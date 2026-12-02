@@ -98,9 +98,11 @@ sent through the Public API. No client/proxy/cookie/CSRF mismatch was found in t
    `statusCounts` for progress.
 3. **Invalid regex content rule** → 422 `validation_failed` without `errors[]` (only
    `detail`); the spec promises `errors[].field = pattern`. The panel maps it anyway.
+   **Fixed:** `errors[0] = {field: pattern, code: invalid_regex}`.
 4. **Query parameters are not validated** on messaging lists: `status=BOGUS`,
    `limit=500` (max 200) and `from=2026-12-01` (not a date-time) answer 200 instead of
-   400 `invalid_request`.
+   400 `invalid_request`. **Fixed** for `limit` and `status` (400 `invalid_request` naming
+   the parameter); a plain date in `from`/`to` is still read as midnight UTC.
 5. (core, minor) A request the browser aborts (navigation) is logged at ERROR as
    `internal: context canceled` (`/auth/me`).
 6. (confirm) In `TEKMA_ENV=dev` a webhook URL `http://127.0.0.1:9/x` is accepted (http and

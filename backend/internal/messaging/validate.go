@@ -128,25 +128,40 @@ const (
 	maxRegexInput = 4000
 )
 
-// ErrInvalidContentRule wraps content rule validation failures.
+// ErrInvalidContentRule wraps content rule validation failures; the error
+// is a *ContentRuleError naming the field.
 var ErrInvalidContentRule = errors.New("messaging: invalid content rule")
 
+// ContentRuleError is a content rule validation failure on one field of
+// the admin request body (name, pattern, match, action, scope).
+type ContentRuleError struct {
+	Field, Code, Message string
+}
+
+func (e *ContentRuleError) Error() string {
+	return "messaging: invalid content rule: " + e.Field + ": " + e.Message
+}
+
+// Unwrap makes errors.Is(err, ErrInvalidContentRule) hold.
+func (e *ContentRuleError) Unwrap() error { return ErrInvalidContentRule }
+
 func validateContentRule(r ContentRule) error {
+	bad := func(field, code, msg string) error { return &ContentRuleError{Field: field, Code: code, Message: msg} }
 	switch {
 	case strings.TrimSpace(r.Name) == "" || len(r.Name) > 200:
-		return errors.Join(ErrInvalidContentRule, errors.New("name must be 1..200 characters"))
+		return bad("name", "invalid_length", "name must be 1..200 characters")
 	case strings.TrimSpace(r.Pattern) == "" || len(r.Pattern) > 500:
-		return errors.Join(ErrInvalidContentRule, errors.New("pattern must be 1..500 characters"))
+		return bad("pattern", "invalid_length", "pattern must be 1..500 characters")
 	case r.Match != MatchKeyword && r.Match != MatchRegex:
-		return errors.Join(ErrInvalidContentRule, errors.New("match must be keyword or regex"))
+		return bad("match", "invalid_value", "match must be keyword or regex")
 	case r.Action != ActionBlock && r.Action != ActionReview:
-		return errors.Join(ErrInvalidContentRule, errors.New("action must be block or review"))
+		return bad("action", "invalid_value", "action must be block or review")
 	case r.Scope != ScopeAll && r.Scope != ScopeAdvert:
-		return errors.Join(ErrInvalidContentRule, errors.New("scope must be all or advertising"))
+		return bad("scope", "invalid_value", "scope must be all or advertising")
 	}
 	if r.Match == MatchRegex {
 		if _, err := regexp.Compile("(?i)" + r.Pattern); err != nil {
-			return errors.Join(ErrInvalidContentRule, errors.New("pattern is not a valid regular expression"))
+			return bad("pattern", "invalid_regex", "pattern is not a valid regular expression")
 		}
 	}
 	return nil

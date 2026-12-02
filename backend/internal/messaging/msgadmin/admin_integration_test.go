@@ -118,6 +118,7 @@ func TestAdminEndpoints(t *testing.T) {
 	code, out = c.do(http.MethodPost, "/content-rules", map[string]any{"name": "bad", "pattern": "(", "match": "regex",
 		"action": "block", "scope": "all"})
 	expect(code, 422, out, "bad regex")
+	expectField(t, out, "pattern", "invalid_regex")
 	code, out = c.do(http.MethodPatch, "/content-rules/"+ruleID, map[string]any{"enabled": false})
 	expect(code, 200, out, "disable rule")
 	if out["enabled"] != false || out["pattern"] != "کازینو" {
@@ -188,6 +189,12 @@ func TestAdminEndpoints(t *testing.T) {
 	expect(code, 204, nil, "remove blacklist")
 	code, out = c.do(http.MethodPost, "/optouts", map[string]any{"tenantId": tn.ID, "msisdn": "09121234567"})
 	expect(code, 201, out, "add optout")
+	// An unknown tenant is a 422 naming the field, not a 500 from the
+	// foreign key.
+	unknownTenant := "01a23403-ff66-7b56-b91a-c5c84575c427"
+	code, out = c.do(http.MethodPost, "/optouts", map[string]any{"tenantId": unknownTenant, "msisdn": "09121234567"})
+	expect(code, 422, out, "optout for unknown tenant")
+	expectField(t, out, "tenantId", "unknown_tenant")
 	code, out = c.do(http.MethodGet, "/optouts?tenantId="+tn.ID, nil)
 	expect(code, 200, out, "list optouts")
 	if len(out["items"].([]any)) != 1 {
@@ -202,6 +209,10 @@ func TestAdminEndpoints(t *testing.T) {
 	expect(code, 201, out, "create endpoint")
 	ep := out["endpoint"].(map[string]any)["id"].(string)
 	secret := out["secret"].(string)
+	code, out = c.do(http.MethodPost, "/webhook-endpoints", map[string]any{"tenantId": unknownTenant, "url": "http://127.0.0.1:9/h",
+		"events": []string{"message.status_changed"}})
+	expect(code, 422, out, "endpoint for unknown tenant")
+	expectField(t, out, "tenantId", "unknown_tenant")
 	code, out = c.do(http.MethodPost, "/webhook-endpoints", map[string]any{"tenantId": tn.ID, "url": "ftp://x",
 		"events": []string{"message.status_changed"}})
 	expect(code, 422, out, "bad url")
@@ -241,6 +252,21 @@ func TestAdminEndpoints(t *testing.T) {
 	expect(code, 404, out, "unknown request")
 	code, out = c.do(http.MethodGet, "/messages?cursor=@@@", nil)
 	expect(code, 400, out, "bad cursor")
+	// Query parameters outside the spec are refused, not ignored or clamped.
+	for _, tc := range []struct{ path, field string }{
+		{"/messages?status=BOGUS", "status"},
+		{"/messages?limit=500", "limit"},
+		{"/messages?limit=0", "limit"},
+		{"/ambiguous-messages?limit=201", "limit"},
+		{"/blacklist?limit=1000", "limit"},
+		{"/webhook-deliveries?status=nope", "status"},
+	} {
+		code, out = c.do(http.MethodGet, tc.path, nil)
+		expect(code, 400, out, tc.path)
+		expectField(t, out, tc.field, "")
+	}
+	code, out = c.do(http.MethodGet, "/messages?limit=200", nil)
+	expect(code, 200, out, "limit at the maximum")
 	code, out = c.do(http.MethodPost, "/messages/01a23403-ff66-7b56-b91a-c5c84575c427/resolve", map[string]any{"decision": "failed"})
 	expect(code, 404, out, "resolve unknown")
 
@@ -283,5 +309,19 @@ func TestAdminEndpoints(t *testing.T) {
 	}
 	if bad != 0 {
 		t.Fatal("a refused mutation was audited")
+	}
+}
+
+// expectField fails unless the problem's first field error names field
+// (and code, when code is not empty).
+func expectField(t *testing.T, out map[string]any, field, code string) {
+	t.Helper()
+	errs, _ := out["errors"].([]any)
+	if len(errs) == 0 {
+		t.Fatalf("no field errors in %v", out)
+	}
+	fe, _ := errs[0].(map[string]any)
+	if fe["field"] != field || (code != "" && fe["code"] != code) {
+		t.Fatalf("field error = %v, want field %q code %q", fe, field, code)
 	}
 }

@@ -101,5 +101,16 @@ func IsUniqueViolation(err error, constraint string) bool {
 	return constraint == "" || pgErr.ConstraintName == constraint
 }
 
+// ForeignKeyViolation reports whether err is a foreign key violation
+// (SQLSTATE 23503) and returns the violated constraint's name, so an
+// edge can answer 422 for a request naming a row that does not exist.
+func ForeignKeyViolation(err error) (constraint string, ok bool) {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
+		return "", false
+	}
+	return pgErr.ConstraintName, true
+}
+
 // IsNotFound reports whether err is pgx.ErrNoRows.
 func IsNotFound(err error) bool { return errors.Is(err, pgx.ErrNoRows) }

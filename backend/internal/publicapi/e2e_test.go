@@ -212,6 +212,12 @@ func TestEndToEnd(t *testing.T) {
 	if len(list["items"].([]any)) != 1 || list["nextCursor"] == nil {
 		t.Fatalf("list page = %v", list)
 	}
+	// Query parameters outside the spec are refused (400), not clamped.
+	for _, path := range []string{"/v1/messages?limit=0", "/v1/messages?limit=201", "/v1/messages?status=BOGUS"} {
+		if resp, prob := c.do(http.MethodGet, path, nil, nil); resp.StatusCode != http.StatusBadRequest || prob["code"] != "invalid_request" {
+			t.Fatalf("%s: %d %v", path, resp.StatusCode, prob)
+		}
+	}
 	_, reqv := c.do(http.MethodGet, "/v1/message-requests/"+out["requestId"].(string), nil, nil)
 	if counts := reqv["statusCounts"].(map[string]any); counts["DELIVERED"].(float64) != 2 ||
 		reqv["recipients"] != float64(2) || reqv["rejected"] != float64(1) { // recipients = messages created
