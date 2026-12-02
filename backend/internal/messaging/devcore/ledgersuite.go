@@ -33,8 +33,8 @@ type LedgerEnv struct {
 // rule, hold lifecycle and check order, refunds, transactional behaviour,
 // no overdraft under concurrency) against the environment newEnv returns.
 // newEnv is called once; every subtest uses fresh tenant ids (UUIDv7
-// strings). Messaging's devcore.Ledger runs it; core's real ledger can run
-// the same suite.
+// strings). Messaging's devcore.Ledger runs it, and so does core's
+// billing.PGLedger (internal/billing/devcore_suite_test.go).
 func RunLedgerSuite(t *testing.T, newEnv func(t *testing.T) LedgerEnv) {
 	t.Helper()
 	env := newEnv(t)
