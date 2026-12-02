@@ -30,18 +30,18 @@ export function MockLoginHint({ onPick }: { onPick?: (mobile: string, password: 
           · کد: هر ۵ رقم
         </span>
       </p>
-      <div className="flex flex-wrap gap-1.5">
+      <div className="grid grid-cols-3 gap-1.5">
         {users.map((u) => (
           <button
             key={u.key}
             type="button"
             onClick={() => onPick?.(u.user.local, DEMO_PASSWORD)}
-            className="flex items-center gap-1.5 rounded-lg border bg-card px-2.5 py-1.5 transition-colors outline-none hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-ring/40"
+            className="flex flex-col items-center gap-1 rounded-xl border bg-card px-1.5 py-2 transition-colors outline-none hover:border-primary/40 hover:bg-primary-soft/30 focus-visible:ring-2 focus-visible:ring-ring/40"
           >
             <Badge tone="indigo" className="px-1.5 py-0 text-[0.6875rem]">
               {u.label}
             </Badge>
-            <MobileText value={u.user.mobile} className="text-xs" />
+            <MobileText value={u.user.mobile} className="text-[0.6875rem] text-muted-foreground" />
           </button>
         ))}
       </div>

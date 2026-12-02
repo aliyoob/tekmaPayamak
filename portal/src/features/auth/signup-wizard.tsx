@@ -118,7 +118,7 @@ export function SignupWizard() {
               autoComplete="tel"
               placeholder="۰۹۱۲ ۳۴۵ ۶۷۸۹"
               start={<Smartphone />}
-              className="text-start tabular-nums-fa placeholder:text-end"
+              className="text-end tabular-nums-fa"
               autoFocus
             />
           </Field>
