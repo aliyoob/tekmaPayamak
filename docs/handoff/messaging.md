@@ -13,6 +13,14 @@
 هر دو سبز هستند (با `-race` هم). یک بازبینی مستقل کد پول و چرخه عمر پیام ۵ اشکال پیدا کرد که همه رفع
 شدند و تست رگرسیون دارند. باینری‌های واقعی هم در dev امتحان شدند (ارسال ← SUBMITTED ← DELIVERED، کسر درست از کیف پول).
 
+**وضعیت پس از merge (integrator):** حالا پیام‌رسانی در همه محیط‌ها (dev، test، staging، prod) روی
+ماژول‌های واقعی core اجرا می‌شود. جایگزینی خودکار با devcore حذف شد و اگر core یکی از فیلدهای قرارداد
+را خالی بگذارد، `app.New` با خطایی که نام فیلدها را می‌گوید متوقف می‌شود. devcore فقط برای تست‌های
+`flowtest` و `msgadmin` مانده و یک تست جلوی import شدنش در کد غیرتستی را می‌گیرد. تست‌های سرتاسری
+`internal/publicapi` و `worker seed-dev` از سرویس‌های واقعی core استفاده می‌کنند، و مجموعه تست انطباق
+کیف پول (`RunLedgerSuite`) روی دفتر کل واقعی هم سبز است. در این کار یک اشکال جدی core پیدا و رفع شد:
+`provideraccounts.ListActive` بدون فیلتر نوع هیچ حسابی برنمی‌گرداند، پس صف ارسال هیچ حسابی ساخته نمی‌شد.
+
 ## What is built
 
 | Area | Where | Notes |
@@ -28,16 +36,15 @@
 | Webhooks | `internal/webhooks` | Standard Webhooks (`webhook-id/timestamp/signature`, `whsec_` secrets encrypted with secretbox), retries ≈72h, replay, rotation, SSRF-safe client. |
 | Public API | `api/public/openapi.yaml`, `internal/publicapi` (`publicgen` generated) | Bearer `sk_live_`/`sk_test_`, scopes, per-key rate limit, Idempotency-Key, problem+json, voice → 501. |
 | Admin API | `api/admin/messaging.yaml`, `internal/messaging/msgadmin` (`msgadmingen` generated) | 32 operations, `x-permission` enforced by a strict middleware that fails closed; `spec_test.go` keeps spec, map and generated interface in sync. |
-| Wiring | `internal/app/wire_messaging.go`, `cmd/worker` | See "Wiring". `worker seed-dev` creates demo data in devcore (dev only). |
-| Dev stand-ins | `internal/messaging/devcore` | Postgres-backed Ledger/Pricer/Tenants/Lines/Templates/ProviderAccounts/Settings, plus `RunLedgerSuite` (ledger conformance suite). |
+| Wiring | `internal/app/wire_messaging.go`, `cmd/worker` | See "Wiring". `worker seed-dev` creates demo data through the core services (dev only, re-runnable). |
+| Test stand-ins | `internal/messaging/devcore` | Postgres-backed Ledger/Pricer/Tenants/Lines/Templates/ProviderAccounts/Settings used only by `flowtest` and `msgadmin` tests (`TestNoProductionImports` keeps it out of non-test code), plus `RunLedgerSuite` (ledger conformance suite, also run against `billing.PGLedger`). |
 
 ## Wiring (`internal/app/wire_messaging.go`)
 
-- **Core contract fallback:** if any of `a.Ledger, a.Pricer, a.Tenants, a.Lines, a.Templates,
-  a.ProviderAccounts, a.Settings` is nil after `wireCore`, then in `TEKMA_ENV=dev|test` those
-  fields are filled with devcore stand-ins (tables `devcore_*`, created at startup by
-  `devcore.Setup`, not by goose); in staging/prod `app.New` fails. Once core wires every field,
-  devcore is unused (it can then be deleted together with this fallback).
+- **Real core only:** messaging requires every core contract field `wireCore` sets (`a.Ledger,
+  a.Pricer, a.Tenants, a.Lines, a.Templates, a.ProviderAccounts, a.Settings`); if one is nil,
+  `app.New` fails in every environment with an error naming the missing fields. The former
+  dev/test devcore fallback was removed after the merge.
 - `App.Messaging()` returns the messaging services of an App (`MessagingServices`); kept in a
   package map so `app.go` needs no new fields. `publicapi.NewRouter(a)` uses it.
 - `a.EventSink = messagingSink`: `HandleStatus` → `dlr.push` job (queue `dlr`, idempotent,
@@ -141,10 +148,11 @@ Public / admin API
   (owned + shared active lines, by number); `templates.Directory`:
   `ListForTenant(ctx, q db.Querier, tenantID string) ([]templates.Template, error)`.
   Consider adding them to the contracts.
-- **core — ledger conformance:** run `devcore.RunLedgerSuite(t, newEnv)` against the real
-  `billing.Ledger` (it is the messaging-side equivalent of the planned `billing/billingtest`;
-  includes the Hold replay rule). Messaging relies on: per-(hold, kind) ref scope, auto-close when
-  captures + releases reach the amount, `Release` on a closed hold → `ErrHoldClosed` (tolerated).
+- **core — ledger conformance:** done after the merge: `billing.PGLedger` passes
+  `devcore.RunLedgerSuite` (`internal/billing/devcore_suite_test.go`) besides core's own
+  `billingtest` suite; no contract difference was found. Messaging relies on: per-(hold, kind) ref
+  scope, auto-close when captures + releases reach the amount, `Release` on a closed hold →
+  `ErrHoldClosed` (tolerated).
 - **core — `RecordCircuit` on an unknown account** returns `ErrNotFound`; routing ignores it.
 - **integrator — post-merge FKs:** `message_requests.tenant_id → tenants`, `.api_key_id → api_keys`,
   `.line_id → sender_lines`, `.template_id → templates`; `messages.tenant_id → tenants`,
@@ -184,7 +192,17 @@ make run-worker   # River leader + submit/DLR/inbound/webhooks
 Tests: unit (`internal/messaging`, `routing`, `dlr`, `publicapi`, `webhooks`), flow tests
 driving River jobs with a fake clock (`internal/messaging/flowtest`: intake rules, ledger
 effects, failover, AMBIGUOUS, retries, chunking, templates, DLR poll/push/expiry/UNKNOWN, sweep,
-inbound, reconciler), and end-to-end tests through `app.New` + River + HTTP
-(`internal/publicapi/e2e_test.go`: send → submit → fake → DLR → signed webhook with ledger
-checks, idempotency replay, sandbox, scopes, failover and AMBIGUOUS resolved through the admin
-API).
+inbound, reconciler), and end-to-end tests through `app.New` + River + HTTP on the **real core
+modules** (`internal/publicapi/e2e_test.go`; data seeded through the core services the way the
+Admin API does — tenant KYC upload and approval, four-eyes top-up, tax rate and default price list,
+API keys, fake provider accounts, lines, an approved OTP template with a provider ref: send →
+submit → fake → DLR → signed webhook with ledger checks, idempotency replay, OTP by template,
+sandbox, scopes, `/v1/lines` and `/v1/templates`, failover and AMBIGUOUS resolved through the
+admin API).
+
+`worker seed-dev` (dev only) uses the core services: a fake provider account `fake (dev)` that
+auto-delivers after 5s, the shared SMS service line `50004000` it serves, the current tax rate
+(10% VAT, 40 rial levy per part) and a default price list (1000 rial per part for SMS and OTP)
+when none exist, the demo tenant (national id `00000000000`, activated by a KYC document upload
+and approval), a one-time wallet credit of 10,000,000 rial (ledger ref `seed-dev`) and a new live
+and sandbox API key on every run, printed once. Re-running reuses the existing demo objects.

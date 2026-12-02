@@ -3,11 +3,19 @@
 // lines.Directory, templates.Directory, provideraccounts.Store and
 // settings.Reader.
 //
-// They exist so the messaging pipeline can be developed, tested end to end
-// and run locally before core implements the real modules. They are
-// dev/test stand-ins only: wireMessaging uses them for a contract field
-// core left nil, and only with TEKMA_ENV=dev|test; they are never wired in
-// staging or prod.
+// They were built so the messaging pipeline could be developed before
+// core existed. Now that app.wireCore sets every core contract field,
+// they are test fakes only: messaging's flow tests (internal/messaging/
+// flowtest) and admin tests (internal/messaging/msgadmin) use them to
+// drive the pipeline with small, explicit fixtures. No binary uses them —
+// app.wireMessaging requires the real core modules in every environment,
+// and TestNoProductionImports fails if a non-test file imports this
+// package. The end-to-end tests (internal/publicapi) run on the real core.
+//
+// RunLedgerSuite is messaging's billing.Ledger conformance suite: devcore's
+// Ledger and core's billing.PGLedger
+// (internal/billing/devcore_suite_test.go) both pass it, so the behaviour
+// messaging relies on holds for the ledger it runs on.
 //
 // Storage: devcore_* tables created at runtime by Setup (CREATE TABLE IF
 // NOT EXISTS), not goose migrations, so they never reach a real

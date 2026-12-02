@@ -33,7 +33,9 @@ type server struct {
 var _ publicgen.StrictServerInterface = (*server)(nil)
 
 // Optional directory extensions core may implement (requested in
-// docs/handoff/messaging.md); devcore does.
+// docs/handoff/messaging.md). Until the core directories in a.Lines /
+// a.Templates implement them, GET /v1/lines and /v1/templates answer 501
+// not_implemented.
 type lineLister interface {
 	ListForTenant(ctx context.Context, q db.Querier, tenantID string) ([]lines.Line, error)
 }

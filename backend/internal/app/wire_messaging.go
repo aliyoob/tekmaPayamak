@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,7 +14,6 @@ import (
 	"tekmapayamak/internal/dlr"
 	"tekmapayamak/internal/inbound"
 	"tekmapayamak/internal/messaging"
-	"tekmapayamak/internal/messaging/devcore"
 	"tekmapayamak/internal/messaging/msgadmin"
 	"tekmapayamak/internal/platform/config"
 	"tekmapayamak/internal/platform/jobs"
@@ -32,10 +32,6 @@ type MessagingServices struct {
 	Webhooks *webhooks.Service
 	Rules    routing.RuleStore
 	Circuits *routing.Circuits
-	// DevCore is non-nil when wireMessaging filled contract fields that
-	// core left nil (TEKMA_ENV=dev|test only). Tests and dev seeds use it to
-	// create tenants, keys, lines and provider accounts.
-	DevCore *devcore.Core
 }
 
 // messagingByApp holds each App's MessagingServices (App's fields are
@@ -71,9 +67,11 @@ func (s messagingSink) HandleInbound(ctx context.Context, m providers.InboundMes
 // wireMessaging wires messaging, routing, dlr, inbound, webhooks and the
 // admin routes of messaging.yaml; internal/publicapi builds the Public API
 // from App.Messaging. Owner: messaging session. It:
-//   - fills contract fields core left nil with devcore stand-ins, only in
-//     TEKMA_ENV=dev|test (fails in staging/prod), so messaging works before
-//     core lands;
+//   - runs on the real core modules in every environment: it requires
+//     every core contract field wireCore sets (Ledger, Pricer, Tenants,
+//     Lines, Templates, ProviderAccounts, Settings) and fails with an error
+//     naming the missing ones otherwise (there is no stand-in fallback;
+//     internal/messaging/devcore is test-only);
 //   - sets a.EventSink (adapters reach it through the forwarding sink in
 //     a.ProviderDeps(), published when New returns);
 //   - registers workers and periodic jobs unconditionally (submit, sandbox,
@@ -87,9 +85,8 @@ func (s messagingSink) HandleInbound(ctx context.Context, m providers.InboundMes
 //     live adapter's Capabilities in the submit worker (where the adapter
 //     lives), and resolves adapters only through a.ProviderManager;
 //   - mounts the admin routes with a.AddAdminRoutes("messaging", …).
-func (a *App) wireMessaging(ctx context.Context) error {
-	var dev *devcore.Core
-	if err := a.messagingFallbacks(ctx, &dev); err != nil {
+func (a *App) wireMessaging(_ context.Context) error {
+	if err := a.requireCoreContracts(); err != nil {
 		return err
 	}
 	devEnv := a.Cfg.Env == config.EnvDev || a.Cfg.Env == config.EnvTest
@@ -110,7 +107,7 @@ func (a *App) wireMessaging(ctx context.Context) error {
 	inb := &inbound.Service{DB: a.DB, Lines: a.Lines, Accounts: a.ProviderAccounts, Providers: a.ProviderManager,
 		Placement: a.Providers.Placement, Messages: msgs, Webhooks: hooks, Log: a.Log, Clock: a.Clock}
 
-	svc := &MessagingServices{Messages: msgs, DLR: dlrSvc, Inbound: inb, Webhooks: hooks, Circuits: circuits, DevCore: dev}
+	svc := &MessagingServices{Messages: msgs, DLR: dlrSvc, Inbound: inb, Webhooks: hooks, Circuits: circuits}
 	messagingByApp.Store(a, svc)
 	a.OnClose(func() { messagingByApp.Delete(a) })
 	a.EventSink = messagingSink{dlr: dlrSvc, inbound: inb}
@@ -152,43 +149,28 @@ func (a *App) wireMessaging(ctx context.Context) error {
 	return nil
 }
 
-// messagingFallbacks fills nil contract fields with devcore stand-ins in
-// dev/test (core not wired yet); elsewhere a nil field is an error.
-func (a *App) messagingFallbacks(ctx context.Context, dev **devcore.Core) error {
-	missing := a.Ledger == nil || a.Pricer == nil || a.Tenants == nil || a.Lines == nil || a.Templates == nil ||
-		a.ProviderAccounts == nil || a.Settings == nil
-	if !missing {
-		return nil
+// requireCoreContracts reports the core contract fields messaging needs
+// that are still nil (wireCore runs first and sets all of them).
+func (a *App) requireCoreContracts() error {
+	var missing []string
+	for _, f := range []struct {
+		name  string
+		isNil bool
+	}{
+		{"Ledger", a.Ledger == nil},
+		{"Pricer", a.Pricer == nil},
+		{"Tenants", a.Tenants == nil},
+		{"Lines", a.Lines == nil},
+		{"Templates", a.Templates == nil},
+		{"ProviderAccounts", a.ProviderAccounts == nil},
+		{"Settings", a.Settings == nil},
+	} {
+		if f.isNil {
+			missing = append(missing, f.name)
+		}
 	}
-	if a.Cfg.Env != config.EnvDev && a.Cfg.Env != config.EnvTest {
-		return errors.New("messaging: core contracts (Ledger, Pricer, Tenants, Lines, Templates, ProviderAccounts, Settings) are not wired")
-	}
-	if err := devcore.Setup(ctx, a.DB); err != nil {
-		return fmt.Errorf("messaging: devcore setup: %w", err)
-	}
-	c := devcore.New(a.DB)
-	*dev = c
-	a.Log.Warn("core contracts not wired; messaging uses devcore stand-ins (dev/test only)")
-	if a.Ledger == nil {
-		a.Ledger = c.Ledger
-	}
-	if a.Pricer == nil {
-		a.Pricer = c.Pricer
-	}
-	if a.Tenants == nil {
-		a.Tenants = c.Tenants
-	}
-	if a.Lines == nil {
-		a.Lines = c.Lines
-	}
-	if a.Templates == nil {
-		a.Templates = c.Templates
-	}
-	if a.ProviderAccounts == nil {
-		a.ProviderAccounts = c.Accounts
-	}
-	if a.Settings == nil {
-		a.Settings = c.Settings
+	if len(missing) > 0 {
+		return fmt.Errorf("messaging: core contracts not wired (wireCore must set them first): %s", strings.Join(missing, ", "))
 	}
 	return nil
 }
