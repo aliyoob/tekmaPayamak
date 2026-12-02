@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/riverqueue/river"
 
 	"tekmapayamak/internal/billing"
@@ -13,6 +14,7 @@ import (
 	"tekmapayamak/internal/iam"
 	"tekmapayamak/internal/kyc"
 	kycfake "tekmapayamak/internal/kyc/fake"
+	"tekmapayamak/internal/kyc/kycadmin"
 	"tekmapayamak/internal/notify"
 	"tekmapayamak/internal/payments"
 	payfake "tekmapayamak/internal/payments/fake"
@@ -58,7 +60,8 @@ const (
 )
 
 // wireKYC wires kyc (inquiries, levels, reviews; kyc/fake) and payments
-// (online top-up; payments/fake). Accessor: App.KYC(). Owner: portal session (kyc
+// (online top-up; payments/fake), plus their admin routes
+// (api/admin/kyc.yaml). Accessor: App.KYC(). Owner: portal session (kyc
 // agent). It:
 //   - builds the inquiry adapter from Cfg.KYCProvider ("" = none: every
 //     case goes to manual review; "fake" = the simulator) and the gateway
@@ -149,5 +152,9 @@ func (a *App) wireKYC(_ context.Context) error {
 		a.AddQueue(kyc.QueueKYC, kycQueueWorkers)
 		a.AddQueue(payments.QueuePayments, paymentsQueueWorkers)
 	}
+
+	// Admin routes (api/admin/kyc.yaml).
+	admin := &kycadmin.Server{KYC: svc.KYC, Payments: svc.Payments, DB: a.DB, Log: a.Log, Clock: a.Clock}
+	a.AddAdminRoutes("kyc", func(r chi.Router) { admin.Mount(r) })
 	return nil
 }

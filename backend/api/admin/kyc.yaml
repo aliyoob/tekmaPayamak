@@ -1,0 +1,668 @@
+openapi: 3.0.3
+info:
+  title: tekmaPayamak Admin API — KYC and online payments
+  version: 0.1.0
+  description: |
+    KYC part of the internal Admin API (/admin/v1): the identity verification
+    queue of customer accounts (docs/customer-panel-plan.md §4.8), each case's
+    file (checked person and company, every inquiry with its result and cost,
+    documents, liveness sessions, consents, decisions, history), document
+    review, decisions (level 1 or 2; company level 2 needs two independent
+    admins), the identity file export for the authorities, and the list of
+    online payments. Owner: portal session (kyc agent). Served by cmd/api on
+    ADMIN_ADDR, mounted with `a.AddAdminRoutes("kyc", …)` inside core's
+    authenticated admin router; the Go server is generated with oapi-codegen
+    (strict server, `nullable-type: true`) into
+    internal/kyc/kycadmin/kycadmingen.
+
+    This file is self-contained for code generation: it copies `Problem` and
+    `ProblemFieldError` from core.yaml and uses `x-permission` values only
+    from core.yaml's `Permission` enum (`tenants.kyc` to read cases and view
+    documents, `kyc.review` to decide, `kyc.export` to export, `wallet.read`
+    for payments). All conventions of core.yaml apply:
+    - Auth: the `tekma_admin_session` cookie (plus `X-CSRF-Token` on non-GET
+      requests), established through core's /auth endpoints.
+    - Authorization: every operation carries `x-permission`, the single
+      Permission the caller must hold. Missing it → 403 `forbidden`; no
+      session → 401 `unauthorized`.
+    - Errors: `application/problem+json` (Problem) with a stable `code`: 400
+      `invalid_json` / `invalid_request`, 404 `not_found`, 409 (code on the
+      operation), 413 `payload_too_large`, 422 `validation_failed` (with
+      `errors[]`) or a documented domain code.
+    - Money: integer rial (`format: int64`). Time: RFC 3339 UTC. IDs: UUID.
+      Jalali dates (birth dates) are `YYYY/MM/DD` strings.
+    - Lists: `{items, nextCursor}`; paginated lists take `?limit=&cursor=`,
+      `nextCursor` is null on the last page and always null for bounded lists.
+
+    Privacy: a case shows the decrypted national code and birth date, so
+    every getKycCase, document and liveness view, and every export, writes an
+    audit entry (`kyc.case_view`, `kyc.document_view`, `kyc.liveness_view`,
+    `kyc.export`). Show documents in an in-page viewer, not as a download.
+    Reasons are codes (`KycReasonCode`); the customer sees a fixed Persian
+    text for each.
+servers:
+  - url: /admin/v1
+security:
+  - session: []
+tags:
+  - name: kyc
+    description: The KYC queue, case files, document review, decisions and export.
+  - name: payments
+    description: Online wallet top-ups through the payment gateway.
+
+paths:
+  # ----------------------------------------------------------------- kyc
+  /kyc/cases:
+    get:
+      tags: [kyc]
+      operationId: listKycCases
+      summary: The KYC queue, longest waiting first
+      description: |
+        Default (`status` absent or `queue`): accounts whose KYC is `pending`
+        (manual review: Shahkar mismatch, provider outage, no inquiry
+        provider) or that asked for a review (`reviewRequested`, e.g. a
+        level-2 request with documents). `in_review` = only review requests;
+        `all` = every account; a KYC status filters by it. `flag` keeps cases
+        with that risk flag.
+      x-permission: tenants.kyc
+      parameters:
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/KycQueueFilter' } }
+        - { name: level, in: query, schema: { $ref: '#/components/schemas/KycLevel' } }
+        - { name: accountType, in: query, schema: { $ref: '#/components/schemas/AccountType' } }
+        - { name: flag, in: query, schema: { $ref: '#/components/schemas/KycRiskFlag' } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of cases.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycCasePage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /kyc/cases/{tenantId}:
+    parameters: [{ $ref: '#/components/parameters/TenantId' }]
+    get:
+      tags: [kyc]
+      operationId: getKycCase
+      summary: The KYC file of an account (audited)
+      x-permission: tenants.kyc
+      responses:
+        '200':
+          description: The case.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycCase' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /kyc/cases/{tenantId}/documents/{documentId}/content:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/DocumentId'
+    get:
+      tags: [kyc]
+      operationId: getKycDocumentContent
+      summary: A document's file for the in-page viewer (audited)
+      description: |
+        The body has the stored type (image/jpeg, image/png or
+        application/pdf) and `Content-Disposition: inline`. Fetch it with the
+        session and show it from a blob URL.
+      x-permission: tenants.kyc
+      responses:
+        '200':
+          description: The file.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /kyc/cases/{tenantId}/documents/{documentId}/review:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/DocumentId'
+    post:
+      tags: [kyc]
+      operationId: reviewKycDocument
+      summary: Accept or reject a pending document
+      description: |
+        `reject` needs a `reason` (e.g. `document_unreadable`,
+        `name_mismatch`); the customer is notified. 409 `already_decided`
+        when the document is not pending; 422 `validation_failed`.
+      x-permission: kyc.review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KycDocumentReview' }
+      responses:
+        '200':
+          description: The document after the decision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycDocument' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /kyc/cases/{tenantId}/liveness/{sessionId}/media:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/SessionId'
+    get:
+      tags: [kyc]
+      operationId: getKycLivenessMedia
+      summary: A liveness session's recording for the in-page player (audited)
+      description: The body has the stored type (video/webm, video/mp4, image/jpeg or image/png), `Content-Disposition inline`.
+      x-permission: tenants.kyc
+      responses:
+        '200':
+          description: The recording.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /kyc/cases/{tenantId}/decision:
+    parameters: [{ $ref: '#/components/parameters/TenantId' }]
+    post:
+      tags: [kyc]
+      operationId: decideKycCase
+      summary: Approve (level 1 or 2) or reject a case
+      description: |
+        - `approve` with `level` 1 verifies the checked person (and activates
+          a pending account); `legalName` is required (422
+          `legal_name_required`) when the registry gave no name (no inquiry
+          provider). `level` 2 also needs the commitment signed and, for a
+          company account, the company registered (409 `kyc_incomplete`,
+          missing steps in `detail`).
+        - Company level 2 is four-eyes: the first approval is recorded and
+          answered with `awaitingSecondApproval: true`; a second admin,
+          independent of the first (not the same admin and not linked
+          through issued credentials, as for top-ups), grants it. 409
+          `four_eyes_violation` otherwise.
+        - `reject` needs a `reason`; on an unverified account it rejects the
+          case (the customer may resubmit); on a verified level-1 account it
+          declines the level-2 request only (revoking a verified account is
+          core's reviewTenantKyc).
+        - 409 `invalid_kyc_transition` when there is nothing to decide (e.g.
+          already at that level); 409 `kyc_in_progress` while automatic
+          checks run.
+      x-permission: kyc.review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KycDecision' }
+      responses:
+        '200':
+          description: The result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycDecisionResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /kyc/cases/{tenantId}/export:
+    parameters: [{ $ref: '#/components/parameters/TenantId' }]
+    get:
+      tags: [kyc]
+      operationId: exportKycCase
+      summary: The identity file of an account for the authorities (audited)
+      description: The full case plus the account's sending summary (plan §4.8, FATA and operators).
+      x-permission: kyc.export
+      responses:
+        '200':
+          description: The identity file.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycExport' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ------------------------------------------------------------- payments
+  /online-payments:
+    get:
+      tags: [payments]
+      operationId: listOnlinePayments
+      summary: Online top-ups, newest first
+      x-permission: wallet.read
+      parameters:
+        - { name: tenantId, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/PaymentStatus' } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of payments.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnlinePaymentPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /online-payments/{paymentId}:
+    parameters: [{ $ref: '#/components/parameters/PaymentId' }]
+    get:
+      tags: [payments]
+      operationId: getOnlinePayment
+      summary: One online payment
+      x-permission: wallet.read
+      responses:
+        '200':
+          description: The payment.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OnlinePayment' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: tekma_admin_session
+      description: HttpOnly session cookie set by /auth/totp/verify.
+
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      description: Page size.
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque `nextCursor` from the previous page.
+      schema: { type: string, maxLength: 500 }
+    TenantId: { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+    DocumentId: { name: documentId, in: path, required: true, schema: { type: string, format: uuid } }
+    SessionId: { name: sessionId, in: path, required: true, schema: { type: string, format: uuid } }
+    PaymentId: { name: paymentId, in: path, required: true, schema: { type: string, format: uuid } }
+
+  responses:
+    BadRequest:
+      description: '`invalid_json`: the body is not a single JSON value of the schema (`errors[].code` names the reason); `invalid_request`: a path/query/header parameter that does not parse.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: '`unauthorized` (no or expired session).'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: '`forbidden` (missing the operation''s x-permission; detail names it) or `password_change_required`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: '`not_found`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Conflicts with the current state; `code` is documented on the operation.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unprocessable:
+      description: '`validation_failed` with `errors[]`, or a domain code documented on the operation.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Problem:
+      description: Any other error (including 500 `internal`).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    # -------------------------------------------------------- copied from core.yaml
+    Problem:
+      type: object
+      description: RFC 9457 problem details (platform/httpx.WriteError).
+      required: [type, title, status, code]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        code: { type: string, description: Stable machine code. }
+        detail: { type: string }
+        instance: { type: string }
+        requestId: { type: string }
+        errors:
+          type: array
+          items: { $ref: '#/components/schemas/ProblemFieldError' }
+    ProblemFieldError:
+      type: object
+      required: [field, code, message]
+      properties:
+        field: { type: string }
+        code: { type: string }
+        message: { type: string }
+
+    # ----------------------------------------------------------------- kyc
+    AccountType:
+      type: string
+      enum: [individual, company]
+    TenantStatus:
+      type: string
+      enum: [pending_kyc, active, suspended, closed]
+    KycStatus:
+      type: string
+      description: tenant.KYCStatus (core.yaml KycStatus).
+      enum: [not_submitted, checking, pending, verified, rejected]
+    KycLevel:
+      type: integer
+      minimum: 0
+      maximum: 2
+      description: 0 signup, 1 basic (automatic), 2 full.
+    KycQueueFilter:
+      type: string
+      enum: [queue, in_review, all, not_submitted, checking, pending, verified, rejected]
+    KycRiskFlag:
+      type: string
+      description: |
+        shared_national_code = the person's national code is used by another
+        account; repeated_shahkar_failures = 2+ Shahkar mismatches;
+        ip_burst = the consent IP was used by 3+ other accounts within a day;
+        liveness_failed = a liveness check failed; company_inactive = the
+        company is dissolved or liquidating.
+      enum: [shared_national_code, repeated_shahkar_failures, ip_burst, liveness_failed, company_inactive]
+    KycReasonCode:
+      type: string
+      description: Why a check or review failed (the portal's KycReasonCode).
+      enum:
+        - invalid_national_code
+        - identity_mismatch
+        - deceased
+        - under_age
+        - shahkar_mismatch
+        - postal_invalid
+        - company_not_found
+        - company_inactive
+        - not_signatory
+        - document_unreadable
+        - document_missing
+        - name_mismatch
+        - liveness_failed
+        - provider_unavailable
+        - other
+    KycCaseSummary:
+      type: object
+      required: [tenantId, tenantName, accountType, tenantStatus, kycStatus, kycLevel, reviewRequested, reviewLevel, waitingSince,
+                 reason, firstApprovalBy, riskFlags]
+      properties:
+        tenantId: { type: string, format: uuid }
+        tenantName: { type: string }
+        accountType: { $ref: '#/components/schemas/AccountType' }
+        tenantStatus: { $ref: '#/components/schemas/TenantStatus' }
+        kycStatus: { $ref: '#/components/schemas/KycStatus' }
+        kycLevel: { $ref: '#/components/schemas/KycLevel' }
+        reviewRequested: { type: boolean, description: The customer asked for a review (submitKycReview). }
+        reviewLevel: { type: integer, nullable: true, minimum: 1, maximum: 2, description: The level asked for. }
+        waitingSince: { type: string, format: date-time, description: Since the review request or the last state change. }
+        reason:
+          allOf: [{ $ref: '#/components/schemas/KycReasonCode' }]
+          nullable: true
+          description: The last failed check or rejection.
+        firstApprovalBy: { type: string, format: uuid, nullable: true, description: 'Four-eyes: the admin who approved company level 2 first.' }
+        riskFlags:
+          type: array
+          items: { $ref: '#/components/schemas/KycRiskFlag' }
+    KycCasePage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/KycCaseSummary' } }
+        nextCursor: { type: string, nullable: true }
+    Address:
+      type: object
+      required: [postalCode, province, city, line]
+      properties:
+        postalCode: { type: string }
+        province: { type: string }
+        city: { type: string }
+        line: { type: string }
+    KycSubjectStatus:
+      type: string
+      description: checking = inquiries running; pending = manual review needed; superseded = replaced by a later submission.
+      enum: [checking, verified, pending, rejected, superseded]
+    KycPerson:
+      type: object
+      required: [subjectId, role, status, reason, nationalCode, birthDate, fullName, mobile, address, createdAt, verifiedAt]
+      properties:
+        subjectId: { type: string, format: uuid }
+        role: { type: string, enum: [holder, representative] }
+        status: { $ref: '#/components/schemas/KycSubjectStatus' }
+        reason:
+          allOf: [{ $ref: '#/components/schemas/KycReasonCode' }]
+          nullable: true
+        nationalCode: { type: string, description: Decrypted national code (audited view). }
+        birthDate: { type: string, description: Jalali YYYY/MM/DD. }
+        fullName: { type: string, nullable: true, description: From the civil registry. }
+        mobile: { type: string, description: The owner's mobile checked with Shahkar (canonical). }
+        address:
+          allOf: [{ $ref: '#/components/schemas/Address' }]
+          nullable: true
+        createdAt: { type: string, format: date-time }
+        verifiedAt: { type: string, format: date-time, nullable: true }
+    KycCompany:
+      type: object
+      required: [subjectId, status, reason, nationalId, name, registrationNumber, companyStatus, economicCode, address, postalCode,
+                 signatoryMatch, createdAt, verifiedAt]
+      properties:
+        subjectId: { type: string, format: uuid }
+        status: { $ref: '#/components/schemas/KycSubjectStatus' }
+        reason:
+          allOf: [{ $ref: '#/components/schemas/KycReasonCode' }]
+          nullable: true
+        nationalId: { type: string }
+        name: { type: string, nullable: true }
+        registrationNumber: { type: string, nullable: true }
+        companyStatus: { type: string, nullable: true, enum: [active, dissolved, liquidating, unknown, null] }
+        economicCode: { type: string, nullable: true }
+        address: { type: string, nullable: true }
+        postalCode: { type: string, nullable: true }
+        signatoryMatch: { type: boolean, nullable: true, description: The representative is a registered signatory (null = unknown). }
+        createdAt: { type: string, format: date-time }
+        verifiedAt: { type: string, format: date-time, nullable: true }
+    KycCheck:
+      type: object
+      required: [id, subjectId, kind, provider, outcome, reason, errorCode, cost, cached, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        subjectId: { type: string, format: uuid, nullable: true, description: null for a postal lookup outside a submission. }
+        kind: { type: string, enum: [civil_registry, shahkar, legal_entity, signatory, postal, iban, liveness] }
+        provider: { type: string, description: 'Inquiry provider (jibit, zibal, fake).' }
+        outcome: { type: string, enum: [pass, fail, review, error], description: error = provider unavailable (retried). }
+        reason:
+          allOf: [{ $ref: '#/components/schemas/KycReasonCode' }]
+          nullable: true
+        errorCode: { type: string, nullable: true, description: Provider error code. }
+        cost: { type: integer, format: int64, description: Rial paid for the inquiry (0 for cache hits). }
+        cached: { type: boolean, description: Answered from the 24h result cache. }
+        createdAt: { type: string, format: date-time }
+    KycDocumentType:
+      type: string
+      enum: [national_card, birth_certificate, official_gazette, company_registration, business_license, selfie, liveness_video,
+             commitment_letter, letterhead_introduction, enamad, promissory_note, other]
+    KycDocument:
+      type: object
+      required: [id, type, fileName, contentType, size, status, reason, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        type: { $ref: '#/components/schemas/KycDocumentType' }
+        fileName: { type: string }
+        contentType: { type: string }
+        size: { type: integer, format: int64 }
+        status: { type: string, enum: [pending, accepted, rejected] }
+        reason:
+          allOf: [{ $ref: '#/components/schemas/KycReasonCode' }]
+          nullable: true
+        createdAt: { type: string, format: date-time }
+    KycLivenessSession:
+      type: object
+      required: [id, status, reason, contentType, size, createdAt, completedAt]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [started, passed, failed, expired] }
+        reason:
+          allOf: [{ $ref: '#/components/schemas/KycReasonCode' }]
+          nullable: true
+        contentType: { type: string, nullable: true, description: Type of the uploaded recording (null = none). }
+        size: { type: integer, format: int64 }
+        createdAt: { type: string, format: date-time }
+        completedAt: { type: string, format: date-time, nullable: true }
+    KycConsent:
+      type: object
+      required: [id, kind, version, ip, userAgent, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [inquiry, company_inquiry, commitment] }
+        version: { type: string, description: Version of the accepted text. }
+        ip: { type: string, nullable: true }
+        userAgent: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    KycReview:
+      type: object
+      required: [id, adminId, adminName, decision, level, reason, note, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        adminId: { type: string, format: uuid, nullable: true }
+        adminName: { type: string, nullable: true }
+        decision: { type: string, enum: [approve, reject, first_approval] }
+        level: { type: integer, nullable: true }
+        reason:
+          allOf: [{ $ref: '#/components/schemas/KycReasonCode' }]
+          nullable: true
+        note: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    KycHistoryEntry:
+      type: object
+      required: [action, actorType, actorName, after, createdAt]
+      properties:
+        action: { type: string, description: 'Audit action, e.g. kyc.person_result, kyc.approve, tenant.kyc_approve.' }
+        actorType: { type: string, enum: [admin, system, api_key, customer] }
+        actorName: { type: string, nullable: true }
+        after:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: The audit entry's after state (masked identifiers only).
+        createdAt: { type: string, format: date-time }
+    KycCase:
+      type: object
+      required: [summary, contactMobile, legalName, person, company, commitmentVersion, commitmentSignedAt, livenessPassedAt, checks,
+                 documents, liveness, consents, reviews, history]
+      properties:
+        summary: { $ref: '#/components/schemas/KycCaseSummary' }
+        contactMobile: { type: string, description: The owner's mobile (canonical). }
+        legalName: { type: string, nullable: true }
+        person:
+          allOf: [{ $ref: '#/components/schemas/KycPerson' }]
+          nullable: true
+        company:
+          allOf: [{ $ref: '#/components/schemas/KycCompany' }]
+          nullable: true
+        commitmentVersion: { type: string, nullable: true }
+        commitmentSignedAt: { type: string, format: date-time, nullable: true }
+        livenessPassedAt: { type: string, format: date-time, nullable: true }
+        checks: { type: array, items: { $ref: '#/components/schemas/KycCheck' }, description: 'Newest first, at most 200.' }
+        documents: { type: array, items: { $ref: '#/components/schemas/KycDocument' } }
+        liveness: { type: array, items: { $ref: '#/components/schemas/KycLivenessSession' } }
+        consents: { type: array, items: { $ref: '#/components/schemas/KycConsent' } }
+        reviews: { type: array, items: { $ref: '#/components/schemas/KycReview' } }
+        history: { type: array, items: { $ref: '#/components/schemas/KycHistoryEntry' }, description: 'Newest first, at most 100.' }
+    KycDocumentReview:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [accept, reject] }
+        reason: { $ref: '#/components/schemas/KycReasonCode' }
+    KycDecision:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [approve, reject] }
+        level: { type: integer, minimum: 1, maximum: 2, description: Required to approve. }
+        reason: { $ref: '#/components/schemas/KycReasonCode' }
+        note: { type: string, maxLength: 1000, description: Shown to admins (kyc_note); the customer sees the reason's text. }
+        legalName: { type: string, minLength: 2, maxLength: 200, description: Official name when the registry gave none. }
+    KycDecisionResult:
+      type: object
+      required: [awaitingSecondApproval, kycLevel, kycStatus]
+      properties:
+        awaitingSecondApproval: { type: boolean, description: 'Company level 2: the first of two approvals was recorded.' }
+        kycLevel: { $ref: '#/components/schemas/KycLevel' }
+        kycStatus: { $ref: '#/components/schemas/KycStatus' }
+    KycSendingSummary:
+      type: object
+      required: [requests, recipients, firstSentAt, lastSentAt, lineNumbers]
+      properties:
+        requests: { type: integer, format: int64, description: Live send requests. }
+        recipients: { type: integer, format: int64 }
+        firstSentAt: { type: string, format: date-time, nullable: true }
+        lastSentAt: { type: string, format: date-time, nullable: true }
+        lineNumbers: { type: array, items: { type: string }, description: 'Sender lines used, most used first (at most 20).' }
+    KycExport:
+      type: object
+      required: [case, sending, generatedAt]
+      properties:
+        case: { $ref: '#/components/schemas/KycCase' }
+        sending: { $ref: '#/components/schemas/KycSendingSummary' }
+        generatedAt: { type: string, format: date-time }
+
+    # ------------------------------------------------------------- payments
+    PaymentStatus:
+      type: string
+      enum: [pending, paid, failed, canceled, expired]
+    OnlinePayment:
+      type: object
+      required: [id, tenantId, amount, gateway, status, refNumber, cardMasked, failureCode, invoiceId, createdAt, paidAt]
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        amount: { type: integer, format: int64, description: Rial. }
+        gateway: { type: string, description: 'zibal, vandar or fake (dev).' }
+        status: { $ref: '#/components/schemas/PaymentStatus' }
+        refNumber: { type: string, nullable: true, description: Bank reference. }
+        cardMasked: { type: string, nullable: true }
+        failureCode: { type: string, nullable: true }
+        invoiceId: { type: string, format: uuid, nullable: true }
+        createdAt: { type: string, format: date-time }
+        paidAt: { type: string, format: date-time, nullable: true }
+    OnlinePaymentPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/OnlinePayment' } }
+        nextCursor: { type: string, nullable: true }
