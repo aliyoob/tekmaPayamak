@@ -8,7 +8,8 @@ import { formFile, samplePayload } from './tenants';
  * Four-eyes (core.yaml decideTopup): the decider must not be the requester,
  * nor an admin the requester created or whose password the requester reset.
  */
-function violatesFourEyes(decider: MockAdmin, requesterId: string) {
+/** Four-eyes as the mock models it (the server also follows credential chains). */
+export function violatesFourEyes(decider: MockAdmin, requesterId: string) {
   return decider.id === requesterId || decider.createdBy === requesterId || decider.passwordResetBy.includes(requesterId);
 }
 

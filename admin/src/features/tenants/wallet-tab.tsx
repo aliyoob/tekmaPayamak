@@ -15,6 +15,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { OnlinePaymentsTable } from '@/features/payments/online-payments';
 import { AdjustmentsTable, TopupsTable } from '@/features/wallet/approval-tables';
 import { CreateAdjustmentDialog, CreateTopupDialog } from '@/features/wallet/wallet-forms';
 import { holdStatusLabel, ledgerAccountLabel, ledgerKindLabel } from '@/lib/labels';
@@ -175,6 +176,7 @@ export function WalletTab({ tenant }: { tenant: Tenant }) {
               <TabsTrigger value="ledger">دفتر کل</TabsTrigger>
               <TabsTrigger value="holds">رزروها</TabsTrigger>
               <TabsTrigger value="topups">شارژها</TabsTrigger>
+              <TabsTrigger value="online">پرداخت‌های آنلاین</TabsTrigger>
               <TabsTrigger value="adjustments">اصلاحیه‌ها</TabsTrigger>
             </TabsList>
             <TabsContent value="ledger">
@@ -185,6 +187,9 @@ export function WalletTab({ tenant }: { tenant: Tenant }) {
             </TabsContent>
             <TabsContent value="topups" className="flex flex-col gap-3">
               <TopupsTable tenantId={tenant.id} status="" />
+            </TabsContent>
+            <TabsContent value="online" className="flex flex-col gap-3">
+              <OnlinePaymentsTable tenantId={tenant.id} showTenant={false} />
             </TabsContent>
             <TabsContent value="adjustments" className="flex flex-col gap-3">
               <AdjustmentsTable tenantId={tenant.id} status="" />

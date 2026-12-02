@@ -44,6 +44,15 @@ describe('RBAC navigation', () => {
     }
   });
 
+  it('shows the KYC queue with tenants.kyc and online payments with wallet.read', () => {
+    expect(labelsFor('compliance')).toContain('/kyc');
+    expect(labelsFor('support')).not.toContain('/kyc');
+    expect(labelsFor('read_only')).not.toContain('/kyc');
+    expect(labelsFor('finance')).toContain('/online-payments');
+    expect(labelsFor('read_only')).toContain('/online-payments');
+    expect(labelsFor('compliance')).not.toContain('/online-payments');
+  });
+
   it('marks nested routes active', () => {
     expect(isActive('/tenants/123', '/tenants')).toBe(true);
     expect(isActive('/tenantsx', '/tenants')).toBe(false);
