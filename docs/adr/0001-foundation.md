@@ -3,6 +3,7 @@
 - وضعیت: پذیرفته‌شده
 - تاریخ: ۱۰ آذر ۱۴۰۵ (2026-12-01)
 - بازبینی: همان روز، پس از review چندجانبه بنیان (۴۸ یافته تأییدشده) و پیش از شروع پنج session موازی؛ سپس دو دور اصلاح دیگر (صف control، حلقه‌های پس‌زمینه، allowlist آدرس Provider، قاعده sandbox، قاعده segmentهای SMPP، منبع Capabilities)
+- بازبینی پس از merge: ۱۱ آذر ۱۴۰۵ (2026-12-02)، پس از merge هر پنج شاخه در `main` و اعمال درخواست‌های handoff (بخش «پس از merge» در پایین)
 
 ## زمینه
 
@@ -45,6 +46,8 @@
    - **نتیجه به‌ازای هر گیرنده:** وقتی ممکن است بخشی از درخواست به Provider رسیده باشد، آداپتور برای هر گیرنده یک `RecipientResult.Outcome` برمی‌گرداند (`accepted`، `rejected`، `retry`، `ambiguous`، `pending_dlr`). حذف بی‌صدای Provider (`blackListCount` پیشگام) در `SubmitResult.ProviderDropped` می‌آید.
    - **پیامک چندبخشی SMPP:** هر گیرنده، هر چند segment هم داشته باشد، یک `RecipientResult` دارد و `ProviderRef` آن شناسه اصلی آداپتور است (`message_id` اولین segment). آداپتور نگاشت segment به پیام را در جدول‌های `*_smpp_*` خودش نگه می‌دارد و DLRهای segmentها را در **یک** `StatusUpdate` برای هر گیرنده جمع می‌کند. وضعیت نهایی بدترین وضعیت نهایی میان segmentهاست: هر `UNDELIVERED`، `EXPIRED` یا `REJECTED` بر `DELIVERED` غلبه می‌کند و پیام فقط وقتی `DELIVERED` است که همه segmentها تحویل شده باشند. sink فقط گزارش به‌ازای گیرنده دریافت می‌کند.
    - **شمارش part:** `SubmitRequest.Validate(caps)` تنها قاعده مشترک chunker است: `MaxTotalParts` (مجموع partها در یک تماس)، `TotalParts()` با encoding و parts به‌ازای هر گیرنده، و **یکتایی MSISDN در هر درخواست**.
+   - **پیکربندی، کلید دقیق:** `DecodeConfig` کلیدها را دقیقاً و با حروف کوچک و بزرگ مقایسه می‌کند؛ `encoding/json` به‌تنهایی `baseURL` را هم به جای `baseUrl` می‌پذیرفت و قاعده «کلید ناشناخته خطاست» کامل نبود.
+   - **گروه‌های صوتی:** interface اختیاری `VoiceGroupManager` (`CreateVoiceGroup`، `VoiceGroups`) با نوع خنثای `providers.VoiceGroup{Ref, Title}`؛ آداپتور وب‌سرویس پیشگام آن را پیاده می‌کند و `Ref` همان شناسه‌ای است که در `ProviderGroupRef` فرستاده می‌شود.
    - **پیام ورودی:** `PullInbound(ctx, line, from, to) (InboundPage, error)` روی بازه `[from, to)` غیرمخرب و تکرارپذیر است (پیشگام: `markAsRead=false` و dedupe با `ProviderRef` قطعی). اگر سقف صفحه Provider پر شد، `Truncated` برمی‌گردد و ماژول inbound بازه را نصف می‌کند.
    - **وضعیت پیام:** `providers.CanTransition(from, to)` تنها جدول چرخه عمر پیام است و messaging باید از آن استفاده کند. `Supersedes` فقط برای گزارش‌های Provider است. `StatusUpdate.NotFound` (کد ۳۴ پیشگام) به ماژول dlr اجازه می‌دهد پس از ۳ تلاش `UNKNOWN` تصمیم بگیرد.
    - **صوتی:** گیرنده صوتی می‌تواند شماره ثابت باشد (`msisdn.NormalizeDestination`)؛ گیرنده پیامک فقط موبایل است.
@@ -71,7 +74,7 @@
 
 9. **داده:** UUIDv7؛ پول `int64` به ریال؛ زمان UTC و `timestamptz`؛ SQL سازگار با PostgreSQL 14 (محیط توسعه).
    - **مایگریشن (D2):** goose با نام `YYYYMMDDHHMMSS_<module>_<desc>.sql` که `<module>` پوشه‌ای زیر `internal/` است (تست اجباری). زمان در نام فقط از **تداخل نام فایل** جلوگیری می‌کند، نه از ترتیب: شاخه‌ها به هر ترتیبی merge می‌شوند. پس goose با `WithAllowOutofOrder(true)` و قفل نشست Postgres (برای Up و Status) اجرا می‌شود تا دیتابیس‌های ماندگار (dev هر session، staging، production) مایگریشن قدیمی‌ترِ تازه‌merge‌شده را هم بگیرند و دو اجرای هم‌زمان پشت سر هم انجام شوند.
-   - **بدون FK بین‌ماژولی در دوره موازی:** هر مایگریشن فقط به اشیای ماژول خودش یا اشیای موجود در `main` ارجاع می‌دهد. UUID مرجع ذخیره می‌شود و integrator پس از merge، FKها را در مایگریشن جدا اضافه می‌کند. مایگریشن merge‌شده هرگز ویرایش نمی‌شود.
+   - **بدون FK بین‌ماژولی در دوره موازی:** هر مایگریشن فقط به اشیای ماژول خودش یا اشیای موجود در `main` ارجاع می‌دهد. UUID مرجع ذخیره می‌شود و integrator پس از merge، FKها را در مایگریشن جدا اضافه می‌کند. مایگریشن merge‌شده هرگز ویرایش نمی‌شود. (پس از merge انجام شد؛ بخش «پس از merge» را ببینید.)
    - **شماره تلفن:** گیرنده پیامک به شکل `989XXXXXXXXX` با `msisdn.Normalize` (فقط موبایل). گیرنده صوتی با `msisdn.NormalizeDestination` که شماره ثابت را به شکل `98` + کد شهر + شماره مشترک می‌دهد (مثلاً `983131234567`). پیشوند صریح `+` یا `00` باید `98` باشد وگرنه `ErrForeign`؛ شماره ثابت باید `0` یا کد کشور داشته باشد. مقدار صفر `DestinationKind` برابر `DestUnknown` است.
    - **ساعت تهران:** `jalali.Tehran()` برای لحظه‌های پیش از 2022-09-21T19:30:00Z از پایگاه tz استفاده می‌کند و پس از آن همیشه +03:30 است، هرچه tzdata میزبان بگوید. `CheckTZ` فقط تشخیصی است. اگر ایران دوباره قاعده ساعت را عوض کند، پکیج `jalali` باید به‌روز شود.
    - **تاریخ جلالی ورودی:** `jalali.Parse` سخت‌گیر است: سال چهاررقمی بین ۱۳۰۰ و ۱۵۰۰ (`MinWireYear`..`MaxWireYear`)، فیلدهای رقمی بدون علامت، و کسر ثانیه به نانوثانیه حفظ می‌شود.
@@ -93,6 +96,28 @@
 
 - محیط توسعه فقط Postgres لازم دارد.
 - RabbitMQ و Redis در پلن اجرایی همچنان گزینه مقیاس‌اند، نه پیش‌نیاز MVP.
-- چون مایگریشن‌ها خارج از ترتیب اجرا می‌شوند، هر مایگریشن باید مستقل از مایگریشن‌های merge‌نشده ماژول‌های دیگر باشد؛ FKهای بین‌ماژولی کار integrator پس از merge است.
+- چون مایگریشن‌ها خارج از ترتیب اجرا می‌شوند، هر مایگریشن باید مستقل از مایگریشن‌های merge‌نشده ماژول‌های دیگر باشد؛ FKهای بین‌ماژولی کار integrator پس از merge است (اولین دور: `20261202120000_foundation_crossmodule_fks.sql`).
 - `cmd/smpp-gateway` بدون `cmd/worker` کامل کار نمی‌کند (رهبر River و jobهای دوره‌ای در worker است).
 - تغییر در قراردادها هماهنگی لازم دارد (فایل `docs/handoff/<session>.md`).
+
+## پس از merge (۱۱ آذر ۱۴۰۵)
+
+هر پنج شاخه (core، pishgamrayan، smpp، messaging، admin) در `main` merge شدند و integrator درخواست‌های فایل‌های `docs/handoff/*.md` را اعمال کرد؛ وضعیت تک‌تک درخواست‌ها (انجام‌شده یا به تعویق‌افتاده با دلیل) در `docs/handoff/integrator.md` است.
+
+14. **پایان دوره موازی.** جدول مالکیت در `CLAUDE.md` از این پس اطلاعاتی است: نشان می‌دهد چه کسی هر ماژول را بهتر می‌شناسد و تغییر را باید به چه کسی خبر داد. sessionی که به‌تنهایی روی `main` کار می‌کند می‌تواند بین ماژول‌ها تغییر بدهد؛ قواعد قرارداد (تغییر افزایشی، ثبت تغییر ناسازگار در handoff/ADR) و specها پابرجاست. ماژول‌های `voice`، `smart`، `notify` و `reports` هنوز مالک ندارند و integrator پیش از شروع کارشان مالک تعیین می‌کند (workerهای تأیید فایل صوتی و همگام‌سازی وضعیت SmartSMS هم با همین ماژول‌ها می‌آیند). اگر دوباره کار موازی شروع شود، integrator مسیرها را از نو تقسیم می‌کند.
+
+15. **FKهای بین‌ماژولی.** مایگریشن `20261202120000_foundation_crossmodule_fks.sql` همه ارجاع‌های uuid بین ماژول‌ها را قید FK می‌کند: هر `tenant_id` به `tenants`، شناسه‌های حساب Provider به `provider_accounts`، `tenants.price_list_id` به `price_lists`، `message_requests` به `api_keys`/`sender_lines`/`templates` و `dlr_polls.message_id` به `messages`.
+    - **رفتار حذف:** پیش‌فرض NO ACTION است، چون مشتری، حساب Provider، خط، الگو، کلید API و لیست قیمت هرگز حذف فیزیکی نمی‌شوند (با وضعیت بازنشسته می‌شوند) و ردیف‌های ارجاع‌دهنده سابقه پیام، پول یا رضایت مشترک‌اند؛ پس حذف فیزیکی خطا می‌دهد، نه اینکه سابقه را یتیم یا پاک کند. CASCADE فقط برای وضعیت لحظه‌ای که بدون والد معنا ندارد: برنامه poll گزارش تحویل یک پیام، circuitها و cursor پیام ورودی یک حساب، و pacing و شمارنده مصرف روزانه یک مشتری.
+    - **بیرون ماندند:** ستون‌های `uuid[]` (`sender_lines.provider_account_ids`، `routing_rules.account_ids`، `messages.tried_accounts`؛ core حساب‌های خط را هنگام نوشتن چک می‌کند و FK روی آن‌ها جدول واسط می‌خواهد)، شناسه‌های متنی (`hold_id` در messaging، `price_list_id` پیام، جدول‌های `smpp_*` که عمداً متن‌اند تا ذخیره شناسه هرگز شکست نخورد، `audit_logs`) و ستون‌های انتساب ادمین (`created_by`، `decided_by`، `reviewed_by`، …؛ کار CLI و سیستم ردیف ادمین ندارد).
+    - جدول‌ها پیش از راه‌اندازی کوچک‌اند، پس هر قید در همان تراکنش goose اضافه و اعتبارسنجی می‌شود. برای جدول بزرگ زنده در آینده: `NOT VALID` در یک مایگریشن و `VALIDATE CONSTRAINT` در مایگریشن `NO TRANSACTION` بعدی. دیتابیس توسعه‌ای که با devcore پر شده (`tekma_msg_dev`) شناسه یتیم دارد و باید از نو ساخته شود.
+    - تست‌ها ردیف‌های مرجع را اول می‌سازند (مثلاً ردیف `tenants` پیش از کیف پول، پیام، هزینه Provider یا endpoint وب‌هوک).
+    - مایگریشن‌ها همچنان خارج از ترتیب اجرا می‌شوند. مایگریشن جدید می‌تواند به جدولی که در `main` هست FK بدهد؛ در دوره موازی بعدی همان قاعده قدیم (ذخیره UUID، FK با integrator) برمی‌گردد.
+
+16. **devcore فقط برای تست.** `internal/messaging/devcore` (جایگزین‌های Postgres برای قراردادهای core در جدول‌های `devcore_*`) دیگر در wiring استفاده نمی‌شود: `wireMessaging` در همه محیط‌ها روی ماژول‌های واقعی core اجرا می‌شود. flow testهای messaging، تست یکپارچه msgadmin و مجموعه تست انطباق دفترکل هنوز روی آن اجرا می‌شوند؛ برای اینکه FKهای تصمیم ۱۵ برقرار بمانند، `Create*`های devcore یک ردیف «سایه» بی‌اثر با همان شناسه در جدول واقعی core می‌سازند (خط غیرفعال، حساب غیرفعال، الگوی در انتظار، کلید API باطل‌شده). تست تازه با سرویس‌های واقعی core نوشته می‌شود و devcore پس از انتقال flow testها حذف می‌شود.
+
+17. **پیشگام فقط با شبیه‌ساز در dev و test.** factoryهای پیشگام (`pishgamrayan.Options`) هنگام ساختن آداپتور، allowlist آدرس (`Cfg.ProviderBaseURLAllowed`) را دوباره چک می‌کنند و در `TEKMA_ENV` برابر `dev` یا `test` آدرس رسمی `https://smsapi.pishgamrayan.com` را کلاً رد می‌کنند (`DenyOfficialEndpoint`)؛ پس هیچ پروسه توسعه یا تستی، حتی با حساب ذخیره‌شده اشتباه، به API واقعی نمی‌رسد. شبیه‌سازها با `make run-pishgamsim` و `make run-smscsim` اجرا می‌شوند (پورت control شبیه‌ساز SMSC: پیشوند + ۸۶).
+
+18. **پیگیری‌های باز.**
+    - **Proxy مورد اعتماد:** Admin API و Public API نشانی کلاینت را از TCP peer می‌گیرند و `X-Forwarded-For` را نادیده می‌گیرند. پشت reverse proxy، محدودیت تلاش ورود، IP در audit و allowlist IP کلیدهای API نشانی proxy را می‌بینند. پیش از هر استقرار پشت proxy باید فیلد پیکربندی (`ADMIN_TRUSTED_PROXIES` و `PUBLIC_TRUSTED_PROXIES` در `platform/config`) و استفاده از آن در `adminapi` و `publicapi` اضافه شود.
+    - `GATEWAY_METRICS_ADDR` اکنون در `platform/config` اعتبارسنجی می‌شود (`Cfg.GatewayMetricsAddr`)؛ `cmd/smpp-gateway` هنوز مستقیم از محیط می‌خواند و باید به فیلد config منتقل شود.
+

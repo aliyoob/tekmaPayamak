@@ -16,11 +16,19 @@ user, PR descriptions' summary) is Persian; code, identifiers and comments are E
 - Never log full phone numbers, tokens, passwords, API keys or TOTP secrets. Use
   `logx.MSISDN` / `logx.MaskMSISDN` (they mask digits only, so any phone-like string —
   raw, formatted, landline — is safe). Secrets at rest go through `platform/secretbox`.
-- Stay inside the paths your session owns (table below). If you need a change elsewhere,
-  do not edit it — write the request in `docs/handoff/<your-session>.md` and work around
-  it locally (adapter/fake in your own package) until the integrator applies it.
+- When several sessions work at the same time, each stays inside the paths it was given
+  (by default its row in the table below). If you need a change elsewhere, do not edit
+  it — write the request in `docs/handoff/<your-session>.md` and work around it locally
+  (adapter/fake in your own package) until the integrator applies it.
 
-## Ownership (parallel sessions, one git branch/worktree each)
+## Ownership
+
+The parallel-branch phase ended on 2026-12-02: all five branches are merged into `main`
+and the integrator applied the handoff requests (status table in
+`docs/handoff/integrator.md`). The table below is now **informational**: it says who
+knows a module best and whom to notify about a change. A session working alone on `main`
+may edit across modules; contract and spec rules below still apply. A new parallel phase
+starts with the integrator assigning paths again.
 
 | Session | Owns |
 |---|---|
@@ -30,10 +38,22 @@ user, PR descriptions' summary) is Persian; code, identifiers and comments are E
 | smpp | `internal/providers/smpp/**`, `cmd/smpp-gateway/**`, `cmd/smscsim/**`, `internal/app/wire_smpp.go`, `api/admin/smpp.yaml` (bind status, rebind), migrations `*_smpp_*` |
 | messaging | `internal/{messaging,routing,dlr,inbound,webhooks,publicapi}/**`, `cmd/worker/**`, `internal/app/wire_messaging.go`, `api/public/**`, `api/admin/messaging.yaml`, migrations `*_{messaging,routing,dlr,inbound,webhooks}_*` |
 | admin | `admin/**` |
-| unassigned (sprint 5+) | `internal/{voice,smart,notify,reports}/**` — nobody edits them in this phase; the integrator assigns an owner before work starts |
+| unassigned (sprint 5+) | `internal/{voice,smart,notify,reports}/**` — no owner yet; the integrator assigns one before work starts (voice file approval and SmartSMS status sync workers belong to voice/smart, see `docs/handoff/pishgamrayan.md`) |
 
 Everyone may add Go dependencies (`go.mod`/`go.sum` conflicts are resolved at merge with
 `go mod tidy`) and write their own `docs/handoff/<session>.md`.
+
+Open follow-ups the integrator tracks (details in `docs/handoff/integrator.md`):
+**trusted proxies** — the Admin and Public APIs take the client IP from the TCP peer and
+ignore `X-Forwarded-For`, so login throttles, audit IPs and API key IP allowlists see the
+proxy's address behind a reverse proxy; a config field (`ADMIN_TRUSTED_PROXIES` /
+`PUBLIC_TRUSTED_PROXIES` in `platform/config`) must land before any deployment behind
+one. **devcore** — `internal/messaging/devcore` (Postgres stand-ins of the core
+contracts in `devcore_*` tables) is test-only: wiring uses the real core modules in
+every environment, and messaging's flow tests and ledger suite still run on it; its
+`Create*` helpers also insert inert shadow rows into the real core tables so the
+cross-module foreign keys hold. New tests use the real core services; devcore is
+deleted once the flow tests move to them.
 
 Contract files (`*/contract.go`, `internal/providers/*.go`): the owner may make **additive**
 changes (new methods on new optional interfaces, new fields, new constants). Changing or
@@ -67,6 +87,8 @@ shapes are fixed by the `settings.Key*` constants.
   expose services via `App` fields typed by `contract.go` interfaces (`a.Ledger`, `a.Pricer`,
   `a.Tenants`, `a.Lines`, `a.Templates`, `a.ProviderAccounts`, `a.Settings` — core;
   `a.EventSink` — messaging); contribute admin routes with `a.AddAdminRoutes(owner, …)`.
+  Optional contract extensions are type-asserted: `lines.TenantLister` /
+  `templates.TenantLister` (`ListForTenant`, used by `GET /v1/lines` and `/v1/templates`).
 - **Import rule** (enforced by `internal/app/imports_test.go`): modules under `internal/`
   never import `internal/app`, `internal/adminapi` or `internal/publicapi`. Only those edge
   packages and `cmd/*` import `app`, and `app` never imports them. Admin authorization
@@ -90,11 +112,15 @@ shapes are fixed by the `settings.Key*` constants.
   time) + `Scope` (what is broken), `RouteIndependent()`, `FinalStatus()`;
   `providers.CanTransition` is the one message lifecycle table (`Supersedes` only for
   provider reports); `PullInbound` is non-destructive and sets `Truncated` (split the
-  window). Local dev/tests use `providers/fake` (`a.FakeProviders` in dev/test; account
-  config such as `{"kind":"fake","autoDeliver":true}`).
+  window); voice groups through the optional `providers.VoiceGroupManager` (neutral
+  `providers.VoiceGroup{Ref, Title}`). Local dev/tests use `providers/fake`
+  (`a.FakeProviders` in dev/test; account config such as
+  `{"kind":"fake","autoDeliver":true}`) or the simulators (`make run-pishgamsim`,
+  `make run-smscsim`).
   - `Account.Config` is the `core.yaml` `ProviderConfig` object exactly as stored,
     **including `kind`**: adapters accept `kind` and reject a value other than their
-    `Kind()`, reject unknown keys and apply the `core.yaml` defaults
+    `Kind()`, reject unknown keys — keys match exactly, case included (`baseURL` is not
+    `baseUrl`) — and apply the `core.yaml` defaults
     (`providers.DecodeConfig` does the shared part). Register the same checks with
     `providers.WithConfigCheck`: core validates admin input with
     `a.Providers.CheckConfig` (builds nothing, so it works for SMPP in `cmd/api`).
@@ -113,7 +139,10 @@ shapes are fixed by the `settings.Key*` constants.
     `min(timeoutSeconds, PROVIDER_HTTP_TIMEOUT)`.
   - **Base URLs:** `Cfg.ProviderBaseURLAllowed(url)` (from `PROVIDER_BASE_URL_ALLOWLIST`;
     the official `config.DefaultPishgamRayanBaseURL` is always allowed, an empty list
-    allows only it) decides 422 `base_url_not_allowed`.
+    allows only it) decides 422 `base_url_not_allowed`. The PishgamRayan factories check
+    it again when they build an adapter, and in `TEKMA_ENV` `dev` and `test` they refuse
+    the official endpoint outright (`pishgamrayan.Options.DenyOfficialEndpoint`), so no
+    dev or test process can reach the real API: point accounts at your pishgamsim.
 - **Database:** PostgreSQL (local Homebrew 14 in dev; SQL must work on 14+). `pgx/v5` pool,
   queries with `sqlc` (one `sqlc.yaml` per module, schema = `../../migrations`), or plain
   pgx for dynamic queries. Transactions via `db.WithTx`; module methods that participate in
@@ -123,9 +152,17 @@ shapes are fixed by the `settings.Key*` constants.
   `internal/providers/`, enforced by a test). They are **applied out of order on purpose**
   (branches merge in any order; goose runs with out-of-order allowed and a Postgres session
   lock). So a migration may reference only its own module's objects or objects already on
-  `main`, and there are **no cross-module foreign keys** during the parallel phase: store the
-  referenced UUID; the integrator adds FKs in post-merge migrations. Never edit a migration
-  after it is merged.
+  `main`. Never edit a migration after it is merged.
+  **Cross-module foreign keys** exist since the post-merge migration
+  `20261202120000_foundation_crossmodule_fks.sql` (every `tenant_id` → `tenants`, provider
+  account ids → `provider_accounts`, `message_requests` → `api_keys`/`sender_lines`/
+  `templates`, `dlr_polls.message_id` → `messages`; the file lists what is left out and
+  why). NO ACTION by default (referenced rows are retired by status, never hard-deleted);
+  CASCADE only for runtime state (DLR polls, circuits, inbound cursors, pacing, daily
+  usage). A new migration may add a foreign key to a table already on `main`; during a
+  parallel phase, store the UUID and let the integrator add it. Tests create referenced
+  rows first (a `tenants` / `provider_accounts` row before a wallet, message, cost or
+  webhook endpoint that points at it).
 - IDs: UUIDv7 (`platform/ids`). Money: `money.Rial` (int64 rial) — never floats.
   Times: `timestamptz`, UTC in Go (`platform/clock`). Jalali only at edges
   (`platform/jalali`; `jalali.Tehran()` is fixed +03:30 since 2022-09-21 whatever the host
@@ -204,17 +241,30 @@ work). Definition of done: `pnpm lint && pnpm typecheck && pnpm test && pnpm bui
   (`make run-worker`, `make run-gateway` for the other binaries). `make env` writes `.env`
   with your session's database and port block; `make db` creates that database on
   `DATABASE_URL`'s server.
+- Simulators instead of real upstreams: `make run-pishgamsim` (PishgamRayan web service +
+  SmartSMS on `PISHGAMSIM_ADDR`, token `sim-token`; extra flags via
+  `PISHGAMSIM_FLAGS='-credit 5000 -block-links'`, scripting under `/__sim/`) and
+  `make run-smscsim` (SMPP on `SMSCSIM_ADDR`, HTTP control API for MO injection and
+  disconnects on `SMSCSIM_CONTROL_ADDR` = prefix + 86; flags via `SMSCSIM_FLAGS`). Account
+  configs: `{"kind":"pishgamrayan_ws","baseUrl":"http://127.0.0.1:<PP>84"}`,
+  `{"kind":"smpp","host":"127.0.0.1","port":<PP>85,"systemId":"tekma"}`.
 - Per-session isolation. Every port is `<prefix><offset>`; the variable names are reserved
   even for binaries that do not exist yet:
 
-| Session | Database | Prefix | `PUBLIC_ADDR` +80 | `ADMIN_ADDR` +81 | `WORKER_METRICS_ADDR` +82 | `GATEWAY_METRICS_ADDR` +83 | `PISHGAMSIM_ADDR` +84 | `SMSCSIM_ADDR` +85 |
-|---|---|---|---|---|---|---|---|---|
-| core | `tekma_core_dev` | 80 | 8080 | 8081 | 8082 | 8083 | 8084 | 8085 |
-| messaging | `tekma_msg_dev` | 81 | 8180 | 8181 | 8182 | 8183 | 8184 | 8185 |
-| pishgamrayan | `tekma_pishgam_dev` | 82 | 8280 | 8281 | 8282 | 8283 | 8284 | 8285 |
-| smpp | `tekma_smpp_dev` | 83 | 8380 | 8381 | 8382 | 8383 | 8384 | 8385 |
-| integrator | `tekma_int_dev` | 84 | 8480 | 8481 | 8482 | 8483 | 8484 | 8485 |
-| admin | — | — | `next dev` on 3000; `/admin/v1` → MSW mocks, or core's 8081 when it runs | | | | | |
+| Session | Database | Prefix | `PUBLIC_ADDR` +80 | `ADMIN_ADDR` +81 | `WORKER_METRICS_ADDR` +82 | `GATEWAY_METRICS_ADDR` +83 | `PISHGAMSIM_ADDR` +84 | `SMSCSIM_ADDR` +85 | `SMSCSIM_CONTROL_ADDR` +86 |
+|---|---|---|---|---|---|---|---|---|---|
+| core | `tekma_core_dev` | 80 | 8080 | 8081 | 8082 | 8083 | 8084 | 8085 | 8086 |
+| messaging | `tekma_msg_dev` | 81 | 8180 | 8181 | 8182 | 8183 | 8184 | 8185 | 8186 |
+| pishgamrayan | `tekma_pishgam_dev` | 82 | 8280 | 8281 | 8282 | 8283 | 8284 | 8285 | 8286 |
+| smpp | `tekma_smpp_dev` | 83 | 8380 | 8381 | 8382 | 8383 | 8384 | 8385 | 8386 |
+| integrator | `tekma_int_dev` | 84 | 8480 | 8481 | 8482 | 8483 | 8484 | 8485 | 8486 |
+| admin | — | — | `next dev` on 3000; `/admin/v1` → MSW mocks, or core's 8081 when it runs | | | | | | |
+
+- `GATEWAY_METRICS_ADDR` is validated by `platform/config` (`Cfg.GatewayMetricsAddr`,
+  optional); `WORKER_METRICS_ADDR` is reserved but not served yet.
+- A dev database created before the cross-module foreign keys and filled through the old
+  devcore wiring (`tekma_msg_dev`) fails `make migrate` on the FK migration (orphaned
+  ids): drop and recreate it (`dropdb <name> && make db migrate`).
 
 - `PROVIDER_BASE_URL_ALLOWLIST` (`Cfg.ProviderBaseURLAllowlist`, used by core for provider
   accounts) lists the PishgamRayan base URLs an admin may configure besides the official

@@ -1,142 +1,118 @@
-# Integrator notes for the parallel sessions
+# Integrator — post-merge status
 
-State of `main` before the five sessions start: the foundation was reviewed (48 confirmed
-findings) and fixed, then two more fix rounds settled the runtime rules below (control
-queue, background tasks, base URL allowlist, sandbox, SMPP segments, capability source).
-Contracts, conventions and decisions are in `CLAUDE.md`,
-`docs/adr/0001-foundation.md` and the doc comments of each `contract.go` /
-`internal/providers/*.go`. Below is what each session should pick up first because the
-foundation now expects it. Write requests back in your own `docs/handoff/<session>.md`.
+## خلاصه (فارسی)
 
-## All sessions
+هر پنج شاخه (core، pishgamrayan، smpp، messaging، admin) در `main` merge شدند و دوره کار موازی تمام
+شد؛ جدول مالکیت در `CLAUDE.md` از این پس اطلاعاتی است و ماژول‌های voice، smart، notify و reports
+هنوز مالک ندارند (ADR 0001، تصمیم‌های ۱۴ تا ۱۸). در این دور integrator این‌ها را انجام داد:
 
-- `make env session=<name>` (own database and port block), `make db`, `make migrate`.
-- Migrations are applied out of order: reference only your own module's objects or objects
-  already on `main`; no cross-module foreign keys (store the UUID).
-- Resolve provider adapters only through `a.ProviderManager.Get` with a freshly loaded
-  account; never `a.Providers.Build`.
-- Call `a.AddWorkers` / `a.AddPeriodicJob` unconditionally; gate queues by `a.Process`.
-- Every working process (`cmd/worker`, `cmd/smpp-gateway`) works `jobs.QueueControl`
-  ("control"), declared by `StartWorkers`, so River starts with zero provider accounts.
-  All working processes fetch from it: put only jobs there that may run in any of them.
-- Work that must run inside each working process goes in `a.AddBackground(name, fn)`
-  (registered unconditionally; starts after `StartWorkers`, never in `cmd/api`; ctx
-  cancelled at shutdown before River stops; an error return restarts it with backoff, a
-  nil return ends it). Pass bounded contexts to `a.RemoveQueue`; a remove that timed out
-  is completed by the next `RemoveQueue` or `EnsureQueue`.
-- `providers.Account.Config` is the `core.yaml` `ProviderConfig` object as stored,
-  including `kind`; adapters accept `kind` and reject a value other than their `Kind()`
-  (`providers.DecodeConfig` implements the shared rules) and register the same checks
-  with `providers.WithConfigCheck`, which `Registry.CheckConfig` runs without building.
-- Sandbox (`sk_test_`, `APIKeyPrincipal.Live == false`): no real provider call, no wallet
-  hold/charge, no limit accounting, in every environment (`internal/tenant/contract.go`).
-- Integration tests: `dbtest` pools are capped at 4 connections (`TEST_DB_MAX_CONNS`);
-  `pool_*` parameters in `TEST_DATABASE_URL` are fine.
-- Process manager stop grace: `WORKER_SOFT_STOP_TIMEOUT` + 40s (was + 25s).
+- **کلیدهای خارجی بین ماژول‌ها** در مایگریشن `20261202120000_foundation_crossmodule_fks.sql` (۳۰ قید؛
+  پیش‌فرض NO ACTION و CASCADE فقط برای وضعیت لحظه‌ای) با تست روی دیتابیس تازه، رفت و برگشت مایگریشن،
+  و اصلاح تست‌هایی که ردیف مرجع نمی‌ساختند.
+- **قرارداد Provider:** interface اختیاری `VoiceGroupManager` با نوع خنثای `VoiceGroup` (آداپتور پیشگام
+  به آن منتقل شد) و مقایسه دقیق کلیدهای پیکربندی در `DecodeConfig` (`baseURL` دیگر به جای `baseUrl`
+  پذیرفته نمی‌شود).
+- **فهرست خطوط و الگوهای مشتری** (`lines.TenantLister`، `templates.TenantLister`) برای `GET /v1/lines`
+  و `GET /v1/templates` در API عمومی.
+- **Makefile:** `make run-pishgamsim` و `make run-smscsim`؛ `GATEWAY_METRICS_ADDR` در `platform/config`
+  اعتبارسنجی می‌شود.
+- **مستندات:** `CLAUDE.md` و ADR 0001 (پایان دوره موازی، FKها، devcore، رد آدرس رسمی پیشگام در dev/test،
+  پیگیری proxy مورد اعتماد).
 
-## core
+درخواستی که انجام نشده با دلیلش در جدول زیر آمده است.
 
-- `core.yaml` ↔ `iam` consistency test (operation `x-permission`, `Permission` enum vs
-  `iam.AllPermissions()`, `RoleName.x-role-permissions` vs `iam.RolePermissions`) and the
-  strict middleware mapping operation names to permissions (fail closed).
-- Session middleware: CSRF, and 403 `password_change_required` while
-  `mustChangePassword`; break-glass/bootstrap CLI (`api create-admin`,
-  `api reset-admin-password`) — also the dev seed admin.
-- Generate the server as described in `backend/api/admin/README.md` (adds
-  `oapi-codegen/runtime` v1.9.1 and `oapi-codegen/nullable` v1.2.0 to `go.mod`).
-- Fill `a.Settings` (`settings.Reader`) and the other contract fields in `wire_core.go`.
-- `provideraccounts`: `Account.Version` from a config-change timestamp that `Record*`
-  writes never touch; `/check` uses `HealthChecker`, `EgressIPReporter` or
-  `AccountSummarizer`; SMPP accounts answer 409 `gateway_only` (`ErrWrongProcess`).
-- Provider credit and line sync jobs (`providers.AccountInspector`) and
-  `provider_balance_snapshots` (via `Store.RecordBalance`).
-- Tenants: DB `CHECK (status <> 'active' OR kyc_status = 'verified')`; KYC document and
-  top-up receipt storage (choose disk-behind-interface or bytea; tell the integrator if a
-  `platform/blobstore` is wanted).
-- Migrations for idempotency keys, `tax_rates`, `provider_costs`, price-list versions;
-  `sender_lines` with `UNIQUE(number)` and `inbound`.
-- A `billing/billingtest` conformance suite for `billing.Ledger` (ref idempotency, closed
-  holds, `ErrRefConflict`) that both the real ledger and messaging's fake run. It must
-  cover the `Hold` replay rule: only `TenantID` and `Amount` are compared; a replay with a
-  different `ExpiresAt` returns the original hold id and keeps the original `ExpiresAt`.
-- Base URL allowlist: `a.Cfg.ProviderBaseURLAllowed(baseUrl)` (config field
-  `ProviderBaseURLAllowlist` from `PROVIDER_BASE_URL_ALLOWLIST`, validated at startup;
-  `config.DefaultPishgamRayanBaseURL` is always allowed) → else 422 `base_url_not_allowed`.
-  Config only checks literal hosts; DNS names are not resolved.
-- Store provider account config exactly as the admin API sent it (with `kind`), after
-  `a.Providers.CheckConfig(kind, config)` (422 `invalid_config`; it builds nothing, so
-  SMPP configs are validated in `cmd/api` too — never validate by building an adapter).
-  `Account.Version` comes from `configUpdatedAt`, never the row-wide `updatedAt`.
-- `core.yaml` 0.3.0 (already in the spec, now implement it): `ProviderConfigFake` lists
-  the fake's options (same keys as `fake.Config`); `Line.inbound` (column on
-  `sender_lines`; default `true` for `sms`, `false` for `voice`, also for lines created
-  by `syncProviderLines`; `true` on a voice line → 422 `validation_failed` — a rule the
-  spec added, confirm or relax it); `ProviderAccount.configUpdatedAt`, `lastCheck`,
-  `circuitChangedAt` (from `provideraccounts.Record`); `ProviderTestSendResult.errorScope`
-  (`Error.EffectiveScope()`) and `status` (`MessageStatus`).
-- Four-eyes: `decideTopup` / `decideAdjustment` → 409 `four_eyes_violation` when the
-  approver is the requester or the approver's account was created or password-reset by
-  the requester. Later: deliver temporary passwords out of band via notify.
+## Request status
 
-## messaging
+Every request in `docs/handoff/{core,pishgamrayan,smpp,messaging,admin}.md` addressed to
+the integrator or to another owner, as of 2026-12-02. "This round" means the post-merge
+integration round on `main` (several passes ran at once: integrator, messaging, core,
+admin).
 
-- Use `providers.CanTransition` for every status change (`Supersedes` only for provider
-  reports); `smsparts.Validate` at intake before quote/Hold; `SubmitRequest.Validate`
-  before `Submit`; one `RecipientResult.Outcome` per recipient drives billing.
-- Insert submit jobs with `jobs.Priority*` (OTP = 1).
-- Reconciler = `a.AddBackground("provider-accounts", …)`, registered unconditionally; it
-  runs in each working process for that process's accounts (HTTP kinds in `ProcessWorker`,
-  SMPP in `ProcessSMPPGateway`): `a.EnsureQueue` / `a.RemoveQueue` (bounded ctx),
-  `a.ProviderManager.Invalidate` for disabled/deleted accounts, and in the gateway an
-  eager `a.ProviderManager.Get` for every active SMPP account so binds open at boot (you
-  own this part; the smpp adapter only opens binds when built).
-- Routing never reads live `Capabilities`: it picks accounts from `Line.ProviderAccountIDs`,
-  template provider refs and circuit state. The submit worker (in the adapter's process)
-  chunks by the live adapter's `Capabilities`, calls `Validate`, and fails over to the
-  next account on a `ScopeCapability` error. See `wire_messaging.go`.
-- Sandbox keys (`Live == false`): simulate outcomes in-process like the fake, in every
-  environment; no Hold/Capture, no limit counting, no provider call.
-- Set `a.EventSink`; it receives one `StatusUpdate` per recipient (SMPP segments are
-  aggregated by the adapter under the first segment's id). Inbound poller splits the
-  window on `InboundPage.Truncated`.
-- `messaging.yaml` is self-contained (copy `Problem`, `x-permission` from core's enum).
+### core.md
 
-## pishgamrayan
+| # | Request | Status |
+|---|---|---|
+| C1 | Post-merge FKs: `tenants.price_list_id`, `sender_lines.tenant_id`, `templates.tenant_id`, `template_provider_refs.provider_account_id`, `topups`/`adjustments`/`wallets`/`holds`/`ledger_transactions.tenant_id`, `provider_costs.provider_account_id` | **Done** — `migrations/20261202120000_foundation_crossmodule_fks.sql` (also `ledger_entries.tenant_id`, `refunds.tenant_id`), checked by `platform/migrate` `TestCrossModuleForeignKeys`. |
+| C1b | `sender_lines.provider_account_ids` (`uuid[]`): FK integrity needs a join table | **Deferred** — the ordered array is the routing preference list; core already rejects unknown account ids on write (422) and accounts are never hard-deleted. A `sender_line_accounts(line_id, account_id, position)` table is worth it only if accounts ever become deletable. |
+| C2 | Trusted proxy config (`ADMIN_TRUSTED_PROXIES`) so `adminapi.clientIP` can use `X-Forwarded-For` | **Deferred** — nothing is deployed behind a proxy yet; it needs a config field, rightmost-untrusted XFF parsing and changes in `adminapi` and `publicapi` (with M6). Recorded as a blocker for any proxied deployment in `CLAUDE.md` and ADR 0001 §18. |
+| C3 | Out-of-band temporary passwords need `internal/notify` | **Deferred** — `notify` has no owner yet (sprint 5+); temporary passwords stay one-time in the API response. |
+| C4 | `platform/blobstore` only if files should leave Postgres | **Deferred (not needed)** — KYC documents and receipts (≤ 10 MiB, `bytea`) are fine at current volume; revisit with storage growth or backups size. |
 
-- `Register` with `PlacementAnyProcess`; Smart adapter implements `providers.Adapter` only.
-- `GetMessage` with `markAsRead=false` + deterministic `ProviderRef`; return `Truncated`.
-- Map status codes to `Error.Class` + `Error.Scope` + `Error.Status` (table in
-  `docs/execution-plan.md` §5.1); `blackListCount` → `SubmitResult.ProviderDropped`;
-  deliveryStatus 34 → `StatusUpdate.NotFound`.
-- Implement `EgressIPReporter` (GetIp) and/or `AccountSummarizer`
-  (GetIpCreditPrivateNumberPhonebook).
-- Voice landlines: send `msisdn.National(c)` (the `0` form) until PishgamRayan confirms the
-  `98` form. Consider running the post-send part of `Submit` under
-  `context.WithoutCancel` so a soft-stop cancel never turns an accepted batch AMBIGUOUS.
-- Use `FactoryDeps.HTTPClient` unchanged; apply `timeoutSeconds` only as a per-request
-  context deadline (effective timeout `min(timeoutSeconds, PROVIDER_HTTP_TIMEOUT)`). An
-  omitted `baseUrl` means `config.DefaultPishgamRayanBaseURL`. Decode config with
-  `providers.DecodeConfig` (accepts `kind`, rejects unknown keys; pre-fill the `core.yaml`
-  defaults) and register the same parser with `providers.WithConfigCheck` for both kinds.
-- `cmd/pishgamsim` listens on `PISHGAMSIM_ADDR`.
+### messaging.md
 
-## smpp
+| # | Request | Status |
+|---|---|---|
+| M1 | Optional `ListForTenant` on `lines.Directory` / `templates.Directory` | **Done** — `lines.TenantLister` and `templates.TenantLister` in the contracts, implemented by `lines.Service` (the lines `ResolveForTenant` accepts: dedicated + shared, active, not expired; by number) and `templates.Service` (every status, oldest first); integration tests in `internal/lines` and `internal/templates`. `publicapi`'s local interfaces match them, so `/v1/lines` and `/v1/templates` no longer answer 501. |
+| M2 | Run `devcore.RunLedgerSuite` against the real `billing.Ledger` | **Done this round** (messaging pass, `internal/billing/devcore_suite_test.go`). The suite now inserts a `tenants` row for every tenant id it uses, so it passes with the FKs. |
+| M3 | `RecordCircuit` on an unknown account returns `ErrNotFound`; routing ignores it | **No change needed** — with `routing_circuits.account_id → provider_accounts` an unknown account cannot get a breaker row either. |
+| M4 | Post-merge FKs: `message_requests` (tenant, api key, line, template), `messages` (tenant, account), `dlr_polls` (message CASCADE, account), `inbound_messages` (account, tenant), `optouts`, `webhook_endpoints`, `routing_circuits` | **Done** — all of them, plus `webhook_deliveries.tenant_id`, `routing_rules.tenant_id`, `tenant_daily_usage`/`tenant_send_pacing` (CASCADE) and `inbound_cursors.account_id` (CASCADE). |
+| M5 | `adminapi` must mount `AdminMounts()` inside the session middleware (`iam.WithAdmin`) | **Done by core** — `adminapi/router.go` mounts other modules' routes behind session, password-change, CSRF and audit context. |
+| M6 | Trusted proxies for the Public API (`PUBLIC_TRUSTED_PROXIES`) | **Deferred** — together with C2. |
+| M7 | Adapters set `StatusUpdate.MessageID` and `InboundMessage.AccountID` | **Done** — SMPP always sets both; the PishgamRayan adapter echoes `DLRQuery.MessageID` and sets `AccountID` on every pulled MO. |
+| M8 | `messaging.yaml` / `api/public/openapi.yaml` ready for orval | **In progress this round** (admin pass, see A7). |
 
-- `Register` with `PlacementGateway`; open binds in the background after the factory
-  returns, release them in `Close`; never ack a PDU when `FactoryDeps.Sink` errors.
-- Persist bind state for `cmd/api` (`api/admin/smpp.yaml`, `a.AddAdminRoutes("smpp", …)`).
-- Multi-segment messages: one `RecipientResult` per recipient, `ProviderRef` = the first
-  segment's `message_id`; keep the segment→message mapping in your `*_smpp_*` tables and
-  send the sink one aggregated `StatusUpdate` per recipient (any UNDELIVERED/EXPIRED/
-  REJECTED segment wins; DELIVERED only when every segment is delivered).
-- Fold segment DLRs with `providers.AggregateSegments` (the shared rule above).
-- Binds open when messaging's reconciler calls `ProviderManager.Get` in the gateway; the
-  gateway always works `jobs.QueueControl`, so it starts with zero SMPP accounts. Decode
-  config with `providers.DecodeConfig` (accepts `kind`) and register the same parser with
-  `providers.WithConfigCheck`: core validates SMPP configs in `cmd/api` through it.
-- `cmd/smscsim` listens on `SMSCSIM_ADDR`; gateway metrics/status on `GATEWAY_METRICS_ADDR`.
+### pishgamrayan.md
 
-## admin
+| # | Request | Status |
+|---|---|---|
+| P1 | `make run-pishgamsim` + mention in `CLAUDE.md` | **Done** — plus `make run-smscsim`; flags through `PISHGAMSIM_FLAGS` / `SMSCSIM_FLAGS`. |
+| P2 | Assign the voice-approval and SmartSMS sync workers | **Deferred** — they need the voice/smart modules' tables; noted on the unassigned row of the ownership table. |
+| P3 | Optional `VoiceGroupManager` with a neutral `VoiceGroup` | **Done** — `providers.VoiceGroup{Ref, Title}`, `providers.VoiceGroupManager`; `WSAdapter.VoiceGroups` returns the neutral type (compile-time assertion, simulator test through the interface). |
+| P4 | SmartSMS access for `internal/smart` (import `pishgamrayan.SmartAPI` vs a `providers.SmartProvider`) | **Deferred** — no consumer yet; decided with the smart module's owner. Until then nothing outside the adapter uses `SmartAPI`. |
+| P5 | `DecodeConfig` accepts keys that differ only by case | **Done** — keys must match the json names exactly; the error names the key and suggests the right spelling (`unknown field "baseURL" (keys are case-sensitive: did you mean "baseUrl"?)`). |
+| P6 | Document that dev/test factories refuse the official endpoint and re-check the allowlist | **Done** — `CLAUDE.md` (Base URLs) and ADR 0001 §17. |
 
-- Build against specs merged into `main` with orval MSW mocks; `x-enum-varnames` give the
-  permission keys; PATCH sends only dirty fields (explicit `null` to clear).
+### smpp.md
+
+| # | Request | Status |
+|---|---|---|
+| S1 | `GATEWAY_METRICS_ADDR` in `platform/config` | **Done** — `Cfg.GatewayMetricsAddr` (optional, `host:port`, validated by `Load`). **Follow-up (smpp):** `cmd/smpp-gateway` still reads `os.Getenv`; switch it to `a.Cfg.GatewayMetricsAddr`. |
+| S2 | An `App.SMPP` field instead of the package-level map in `wire_smpp.go` | **Deferred** — behaviour-neutral refactor of `app.go` + `wire_smpp.go`; do it the next time `app.go` changes. |
+| S3 | `StartWorkers` returns `ErrNoWorkers` while no module registers a worker | **No change needed** — messaging registers workers unconditionally, so every working process starts River. |
+| S4 | New `go.mod` dependencies (`gosmpp`, `x/time`, oapi runtime/nullable, `yaml.v3`) | **Merged** — `go build ./...` and the suites pass. |
+| S5 | Process manager stop grace (`WORKER_SOFT_STOP_TIMEOUT` + 40s) | **No change needed** — unchanged in `CLAUDE.md` / ADR §12. |
+| S6 | Leader election for binds across gateway instances | **Deferred** — run exactly one `cmd/smpp-gateway`; needed before a second gateway instance. |
+
+### admin.md
+
+| # | Request | Status |
+|---|---|---|
+| A1 | `core.yaml`: document 403 `csrf_failed` | **Open (core)** — the panel already handles it (refresh token, retry once). |
+| A2 | `core.yaml`: names next to ids (`createdByName`, `tenantName`, …) or `?ids=` on `listTenants` | **Open (core)** — the panel shows short ids or cached `getTenant` lookups meanwhile. |
+| A3 | Dashboard counts (`GET /dashboard/summary` or `total`) | **Deferred** — with the sprint 3 dashboard. |
+| A4 | `listAuditLogs.action`: exact match or prefix | **Open (core)** — the mock treats it as a prefix. |
+| A5 | Which channels `TaxRate.levyPerPart` applies to | **Answered by core's implementation** (`docs/handoff/core.md` decision 10: `sms`, `otp`, `smart`); still to be written into `core.yaml`. |
+| A6 | Inline variant of `downloadKycDocument` | **Deferred** — optional; download works. |
+| A7 | orval outputs for `messaging.yaml` and `smpp.yaml` | **In progress this round** (admin pass: `admin/orval.config.ts`, `admin/src/api/{messaging,smpp}`). |
+| A8 | `.claude/launch.json` is not committed | **No change needed** — local preview config. |
+
+## Follow-ups created by this round
+
+- **messaging — unknown tenant ids in admin writes.** `AddOptout`, `CreateWebhookEndpoint`
+  and routing rules with a `tenantId` that does not exist used to store an orphan; with the
+  FKs they now fail with SQLSTATE 23503, which `msgadmin.mapErr` turns into a 500. Check the
+  tenant first (`a.Tenants.Get` → 422 `validation_failed` on `tenantId`, or 404) or map the
+  FK violation; core's handlers already check (`tenantMustExist`, `accountMustExist`,
+  `priceListExists`).
+- **messaging — devcore.** Its `Create*` helpers now insert inert shadow rows into the real
+  core tables (`devcore/shadow.go`) so `flowtest` and `msgadmin` tests satisfy the FKs; move
+  those tests to the real core services and delete devcore.
+- **Dev databases.** `tekma_msg_dev` holds a message and a request created through devcore
+  (tenant ids not in `tenants`): `make migrate` fails on the FK migration there; drop and
+  recreate it. `tekma_core_dev` has no orphans.
+- **Trusted proxies** (C2/M6) before any deployment behind a reverse proxy.
+- `cmd/smpp-gateway` → `a.Cfg.GatewayMetricsAddr` (S1).
+
+## Verification (this round)
+
+- Fresh database: all migrations up, the 30 FKs present with the intended ON DELETE, an
+  orphan refused, a message delete cascading to its DLR poll, a tenant with history not
+  deletable, the FK migration rolled back alone and re-applied
+  (`internal/platform/migrate`, `TestCrossModuleForeignKeys`).
+- `TEST_DATABASE_URL=postgres://localhost:5432/postgres?sslmode=disable go test -count=1 ./...`
+  green across the tree (with the other passes' work in the same checkout).
+- `make run-pishgamsim` / `make run-smscsim` started on the integrator block (8484, 8485,
+  control 8486), answered, and were stopped.
+
+The per-session pick-up notes written before the parallel phase are in git history; their
+rules live in `CLAUDE.md` and ADR 0001.
