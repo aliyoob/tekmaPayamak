@@ -29,6 +29,7 @@ import (
 	"tekmapayamak/internal/platform/config"
 	"tekmapayamak/internal/platform/dbtest"
 	"tekmapayamak/internal/platform/secretbox"
+	"tekmapayamak/internal/portalapi"
 	"tekmapayamak/internal/providers/pishgamrayan/pishgamsim"
 	"tekmapayamak/internal/providers/smpp/smscsim"
 	"tekmapayamak/internal/publicapi"
@@ -107,6 +108,7 @@ type system struct {
 
 	api, worker, gateway *app.App
 	adminURL, publicURL  string // base URLs including /admin/v1 and /v1
+	portalURL            string // base URL including /portal/v1
 }
 
 // bootSystem starts the simulators (with the scenario's scripting) and the
@@ -148,15 +150,23 @@ func bootSystem(t *testing.T, pishgamOpts pishgamsim.Options, smscCfg smscsim.Co
 	// PUBLIC_ADDR name the addresses actually served.
 	adminSrv := httptest.NewUnstartedServer(nil)
 	publicSrv := httptest.NewUnstartedServer(nil)
+	portalSrv := httptest.NewUnstartedServer(nil)
 	key, err := secretbox.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := config.Config{
-		Env:                      config.EnvTest,
-		DatabaseURL:              databaseURL(t, pool, apiPoolConns),
-		PublicAddr:               publicSrv.Listener.Addr().String(),
-		AdminAddr:                adminSrv.Listener.Addr().String(),
+		Env:         config.EnvTest,
+		DatabaseURL: databaseURL(t, pool, apiPoolConns),
+		PublicAddr:  publicSrv.Listener.Addr().String(),
+		AdminAddr:   adminSrv.Listener.Addr().String(),
+		// The customer portal API with the fake KYC provider and payment
+		// gateway; its public URL is the API itself (the fake gateway page
+		// lives under /portal/v1/_fake/).
+		PortalAddr:               portalSrv.Listener.Addr().String(),
+		PortalPublicURL:          "http://" + portalSrv.Listener.Addr().String(),
+		KYCProvider:              "fake",
+		PaymentGateway:           "fake",
 		LogLevel:                 "info",
 		LogFormat:                "text",
 		SecretboxKeys:            "k1:" + key,
@@ -189,8 +199,12 @@ func bootSystem(t *testing.T, pishgamOpts pishgamsim.Options, smscCfg smscsim.Co
 	publicSrv.Config.Handler = publicapi.NewRouter(s.api)
 	publicSrv.Start()
 	t.Cleanup(publicSrv.Close)
+	portalSrv.Config.Handler = portalapi.NewRouter(s.api)
+	portalSrv.Start()
+	t.Cleanup(portalSrv.Close)
 	s.adminURL = adminSrv.URL + "/admin/v1"
 	s.publicURL = publicSrv.URL + "/v1"
+	s.portalURL = portalSrv.URL + "/portal/v1"
 
 	// cmd/worker (River leader) and cmd/smpp-gateway. Cancelling wctx is
 	// the SIGTERM of the mains; it runs before the Close cleanups.
