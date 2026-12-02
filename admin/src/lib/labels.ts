@@ -211,8 +211,8 @@ export const roleLabel: Record<RoleName, string> = {
 export const roleDescription: Record<RoleName, string> = {
   super_admin: 'همه مجوزها، از جمله مدیریت ادمین‌ها',
   finance: 'کیف پول، شارژ و اصلاحیه، تعرفه‌ها و گزارش‌های مالی',
-  support: 'مشتریان، کلیدهای API و مشاهده خطوط و الگوها',
-  compliance: 'احراز هویت مشتریان، بازبینی الگوها و محتوا',
+  support: 'مشتریان، کلیدهای API، تیکت‌های پشتیبانی و درخواست‌های خط، و مشاهده خطوط و الگوها',
+  compliance: 'احراز هویت مشتریان (بررسی، تصمیم و خروجی برای مراجع)، بازبینی الگوها و محتوا',
   operations: 'ارائه‌دهنده‌ها، خطوط، پیام‌ها، صوتی و ارسال هوشمند',
   read_only: 'مشاهده همه بخش‌ها بدون امکان تغییر',
 };
@@ -220,7 +220,7 @@ export const roleDescription: Record<RoleName, string> = {
 export const permissionLabel: Record<Permission, string> = {
   'tenants.read': 'مشاهده مشتریان',
   'tenants.write': 'ایجاد و ویرایش مشتریان',
-  'tenants.kyc': 'بررسی احراز هویت (KYC)',
+  'tenants.kyc': 'مشاهده پرونده و مدارک احراز هویت (KYC)',
   'apikeys.manage': 'مدیریت کلیدهای API',
   'lines.read': 'مشاهده خطوط',
   'lines.write': 'مدیریت خطوط',
@@ -246,6 +246,9 @@ export const permissionLabel: Record<Permission, string> = {
   'smart.manage': 'مدیریت ارسال هوشمند',
   'voice.manage': 'مدیریت ارسال صوتی',
   'reports.read': 'مشاهده گزارش‌ها',
+  'kyc.review': 'تصمیم درباره احراز هویت و مدارک',
+  'kyc.export': 'خروجی پرونده هویتی برای مراجع',
+  'support.manage': 'تیکت‌های مشتریان و درخواست‌های خط',
 };
 
 export const approvalStatusLabel: Record<ApprovalStatus, string> = {
