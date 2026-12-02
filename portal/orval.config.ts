@@ -1,31 +1,6 @@
 import { defineConfig } from 'orval';
 
 /**
- * Repairs an unquoted comma inside a YAML flow-mapping description
- * (`{ type: string, description: Schedule (future, at most 30 days). }`): YAML
- * splits it into a bogus key that fails orval's validation. The text is glued
- * back onto the description. Report such cases to the spec owner; this only
- * keeps generation working meanwhile.
- */
-function repairSplitDescriptions(node: unknown): void {
-  if (Array.isArray(node)) {
-    node.forEach(repairSplitDescriptions);
-    return;
-  }
-  if (!node || typeof node !== 'object') return;
-  const obj = node as Record<string, unknown>;
-  if (typeof obj.description === 'string' && ('type' in obj || '$ref' in obj || 'allOf' in obj)) {
-    for (const key of Object.keys(obj)) {
-      if (key.includes(' ') && (obj[key] === null || obj[key] === undefined)) {
-        obj.description = `${obj.description}, ${key}`;
-        delete obj[key];
-      }
-    }
-  }
-  Object.values(obj).forEach(repairSplitDescriptions);
-}
-
-/**
  * The portal client: one React Query module per tag (auth, kyc, wallet …) in
  * src/api/generated/<tag>/, shared schemas in src/api/generated/model, and
  * faker MSW handlers (<tag>.msw.ts) used as the fallback of the stateful mocks.
@@ -33,15 +8,7 @@ function repairSplitDescriptions(node: unknown): void {
  */
 export default defineConfig({
   portal: {
-    input: {
-      target: '../backend/api/portal/openapi.yaml',
-      override: {
-        transformer: (spec) => {
-          repairSplitDescriptions(spec);
-          return spec;
-        },
-      },
-    },
+    input: { target: '../backend/api/portal/openapi.yaml' },
     output: {
       mode: 'tags-split',
       target: './src/api/generated/endpoints.ts',

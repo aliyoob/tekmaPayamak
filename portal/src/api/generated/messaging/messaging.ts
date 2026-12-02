@@ -1055,7 +1055,7 @@ export const getCreateTemplateUrl = () => {
 };
 
 /**
- * Parameters are written `{1}`, `{2}`, … in order. 422 `validation_failed`.
+ * Parameters are written `{0}`, `{1}`, … in order (as the Public API). 422 `validation_failed`.
  * @summary Request a new template (reviewed by an admin)
  */
 export const createTemplate = async (templateCreate: TemplateCreate, options?: Parameters<typeof apiFetch>[1]): Promise<Template> => {
@@ -1098,7 +1098,7 @@ export type CreateTemplateMutationError = ErrorType<BadRequestResponse | Unautho
 export type CreateTemplateMutationVariables = { data: BodyType<TemplateCreate> };
 
 /**
- * Parameters are written `{1}`, `{2}`, … in order. 422 `validation_failed`.
+ * Parameters are written `{0}`, `{1}`, … in order (as the Public API). 422 `validation_failed`.
  * @summary Request a new template (reviewed by an admin)
  */
 export const useCreateTemplate = <
