@@ -12,6 +12,10 @@
 // (see app.StartWorkers). Give the process manager a stop grace period of
 // at least WORKER_SOFT_STOP_TIMEOUT + 40s. A second signal kills the
 // process.
+//
+// "worker seed-dev" (TEKMA_ENV=dev only) fills a development database with
+// demo data through the core services and prints a live and a sandbox API
+// key once; see seedDev.
 package main
 
 import (
@@ -49,7 +53,7 @@ func main() {
 	}()
 
 	if len(os.Args) > 1 && os.Args[1] == "seed-dev" {
-		if err := seedDev(ctx, cfg, log); err != nil {
+		if err := seedDev(ctx, cfg, log, os.Stdout); err != nil {
 			log.Error("seed-dev failed", "err", err)
 			os.Exit(1)
 		}
