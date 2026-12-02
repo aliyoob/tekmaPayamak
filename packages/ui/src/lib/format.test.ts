@@ -108,9 +108,9 @@ describe('mobiles', () => {
   });
   it('formats and masks', () => {
     expect(formatMobile('989121234567')).toBe('۰۹۱۲ ۱۲۳ ۴۵۶۷');
-    expect(maskMobile('989121234567')).toBe('۰۹۱۲•••۴۵۶۷');
-    expect(maskMobile('02188776655')).toBe('۰۲۱۸•••۶۶۵۵');
-    expect(maskMobile('123')).toBe('•••');
+    expect(maskMobile('989121234567')).toBe('۰۹۱۲***۴۵۶۷');
+    expect(maskMobile('02188776655')).toBe('۰۲۱۸***۶۶۵۵');
+    expect(maskMobile('123')).toBe('***');
   });
 });
 

@@ -136,7 +136,7 @@ export function NotificationBell({
           className="relative grid size-10 place-items-center rounded-xl text-foreground transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/40 aria-expanded:bg-muted"
         >
           <Bell className="size-5" />
-          {unread > 0 && <span aria-hidden className="absolute end-2.5 top-2.5 size-2.5 rounded-full bg-tone-rose ring-2 ring-topbar" />}
+          {unread > 0 && <span aria-hidden className="absolute end-[0.5rem] top-[0.4375rem] size-2 rounded-full bg-tone-rose ring-2 ring-card" />}
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-[min(24rem,calc(100vw-2rem))] overflow-hidden p-0">

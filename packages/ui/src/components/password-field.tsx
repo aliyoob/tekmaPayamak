@@ -57,7 +57,7 @@ export function PasswordField({ showStrength = false, className, onChange, value
         }}
         type={visible ? 'text' : 'password'}
         dir="ltr"
-        className={cn('text-start placeholder:text-end', className)}
+        className={cn('text-end', className)}
         end={
           <button
             type="button"

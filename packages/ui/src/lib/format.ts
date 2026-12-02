@@ -257,15 +257,16 @@ export function formatMobile(value: Maybe<string>): string {
 }
 
 /**
- * 989123456789 → «۰۹۱۲•••۶۷۸۹» (privacy in lists and confirmations). Any
- * other phone-like string keeps its first 4 and last 4 digits.
+ * 989123456789 → «۰۹۱۲***۶۷۸۹» (privacy in lists and confirmations). Any
+ * other phone-like string keeps its first 4 and last 4 digits. Asterisks, not
+ * dots: the Persian zero «۰» is a dot.
  */
 export function maskMobile(value: Maybe<string>): string {
   if (!value) return EMPTY;
   const canonical = normalizeMobile(value);
   const local = canonical ? `0${canonical.slice(2)}` : toEnglishDigits(value).replace(/\D/g, '');
-  if (local.length < 8) return toPersianDigits('•'.repeat(local.length));
-  return toPersianDigits(`${local.slice(0, 4)}${'•'.repeat(local.length - 8)}${local.slice(-4)}`);
+  if (local.length < 8) return '*'.repeat(local.length);
+  return toPersianDigits(`${local.slice(0, 4)}${'*'.repeat(local.length - 8)}${local.slice(-4)}`);
 }
 
 // ------------------------------------------------------------------ misc

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { cn } from '../lib/cn';
 import { formatCompactNumber, formatNumber, formatPercent } from '../lib/format';
 import { toneClasses, type Tone } from './display';
@@ -69,18 +69,21 @@ function monotonePath(pts: readonly [number, number][]): string {
   return d;
 }
 
+/** Width of an element, tracked with a ResizeObserver; the callback ref works across remounts (loading → chart). */
 function useWidth<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
   const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const el = ref.current;
+  const observer = useRef<ResizeObserver | null>(null);
+  const node = useRef<T | null>(null);
+  const ref = useCallback((el: T | null) => {
+    observer.current?.disconnect();
+    node.current = el;
     if (!el) return;
     setWidth(el.clientWidth);
-    const ro = new ResizeObserver(([entry]) => entry && setWidth(entry.contentRect.width));
-    ro.observe(el);
-    return () => ro.disconnect();
+    observer.current = new ResizeObserver(([entry]) => entry && setWidth(entry.contentRect.width));
+    observer.current.observe(el);
   }, []);
-  return [ref, width] as const;
+  useEffect(() => () => observer.current?.disconnect(), []);
+  return [ref, width, node] as const;
 }
 
 /**
@@ -101,7 +104,7 @@ export function AreaChart({
   className,
   ...rest
 }: AreaChartProps) {
-  const [ref, width] = useWidth<HTMLDivElement>();
+  const [ref, width, node] = useWidth<HTMLDivElement>();
   const gid = useId().replace(/:/g, '');
   const [active, setActive] = useState<number | null>(null);
 
@@ -131,7 +134,7 @@ export function AreaChart({
   const labelEvery = Math.max(1, Math.ceil(data.length / Math.max(2, Math.floor(innerW / 72))));
 
   const pick = (clientX: number) => {
-    const el = ref.current;
+    const el = node.current;
     if (!el || data.length === 0) return;
     const x = clientX - el.getBoundingClientRect().left;
     let best = 0;
@@ -289,7 +292,7 @@ const BAR_FILL: Record<Tone, string> = {
   orange: 'bg-tone-orange',
   violet: 'bg-tone-violet',
   rose: 'bg-tone-rose',
-  amber: 'bg-tone-amber',
+  amber: 'bg-warning',
   slate: 'bg-tone-slate',
 };
 

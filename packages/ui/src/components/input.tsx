@@ -24,12 +24,22 @@ export type InputProps = ComponentProps<'input'> & {
 
 /**
  * Text input (44px tall, rounded-xl). Numbers, mobiles, codes and URLs:
- * pass `dir="ltr"` (and `inputMode`) so they read correctly.
+ * pass `dir="ltr"` (and `inputMode`) so they read correctly; add
+ * `className="text-end"` to keep them right-aligned under the label.
  */
 export function Input({ className, start, end, wrapperClassName, type = 'text', ...props }: InputProps) {
   const a11y = useFieldControl(props);
+  // Adornments sit in the page's (RTL) direction; an LTR input's logical
+  // padding is mirrored, so swap it to keep room on the adornment's side.
+  const flip = props.dir === 'ltr';
   const input = (
-    <input type={type} data-slot="input" {...props} {...a11y} className={cn(inputClasses, start ? 'ps-10' : undefined, end ? 'pe-11' : undefined, className)} />
+    <input
+      type={type}
+      data-slot="input"
+      {...props}
+      {...a11y}
+      className={cn(inputClasses, start ? (flip ? 'pe-10' : 'ps-10') : undefined, end ? (flip ? 'ps-11' : 'pe-11') : undefined, className)}
+    />
   );
   if (!start && !end) return input;
   return (

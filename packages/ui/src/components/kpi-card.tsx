@@ -88,7 +88,7 @@ export function KpiCard({ title, value, unit, icon, tone = 'indigo', comparison,
     <section
       data-slot="kpi-card"
       aria-busy={loading || undefined}
-      className={cn('flex flex-col rounded-card border bg-card p-5 shadow-card sm:p-6', className)}
+      className={cn('flex flex-col rounded-card border bg-card p-5 shadow-card sm:p-6 xl:p-5 2xl:p-6', className)}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
@@ -98,7 +98,9 @@ export function KpiCard({ title, value, unit, icon, tone = 'indigo', comparison,
               <Skeleton className="h-8 w-28" />
             ) : (
               <>
-                <span className="truncate text-[1.75rem] leading-9 font-black tracking-tight tabular-nums-fa">{value}</span>
+                <span className="truncate text-[1.75rem] leading-9 font-black tracking-tight tabular-nums-fa xl:text-[1.375rem] 2xl:text-[1.75rem]">
+                  {value}
+                </span>
                 {unit && <span className="text-xs font-medium text-muted-foreground">{unit}</span>}
               </>
             )}
