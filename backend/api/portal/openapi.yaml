@@ -3668,7 +3668,7 @@ components:
         kind: { $ref: '#/components/schemas/NotificationKind' }
         title: { type: string, description: Persian. }
         body: { type: string, nullable: true }
-        link: { type: string, nullable: true, description: Portal path to open, e.g. /kyc. }
+        link: { type: string, nullable: true, description: 'Portal path to open, e.g. /kyc.' }
         readAt: { type: string, format: date-time, nullable: true }
         createdAt: { type: string, format: date-time }
     NotificationPage:
