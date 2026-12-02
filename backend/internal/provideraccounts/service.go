@@ -147,7 +147,9 @@ func (s *Service) Get(ctx context.Context, q db.Querier, id string) (Record, err
 
 // ListActive implements Store.
 func (s *Service) ListActive(ctx context.Context, q db.Querier, kinds ...providers.Kind) ([]Record, error) {
-	var ks []string
+	// Never nil: pgx encodes a nil slice as NULL, and cardinality(NULL) is
+	// NULL, which would filter out every account when no kind is given.
+	ks := make([]string, 0, len(kinds))
 	for _, k := range kinds {
 		ks = append(ks, string(k))
 	}
