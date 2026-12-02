@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -185,4 +186,153 @@ func TestConcurrentUpIsSerialised(t *testing.T) {
 			t.Fatalf("runner %d: %v", i, err)
 		}
 	}
+}
+
+// crossModuleFKs is every foreign key 20261202120000_foundation_crossmodule_fks
+// adds: "table.column" → "referenced table" and its ON DELETE action
+// (pg_constraint.confdeltype: a = NO ACTION, c = CASCADE).
+var crossModuleFKs = map[string]struct {
+	ref      string
+	onDelete string
+}{
+	"tenants.price_list_id":                      {"price_lists", "a"},
+	"sender_lines.tenant_id":                     {"tenants", "a"},
+	"templates.tenant_id":                        {"tenants", "a"},
+	"template_provider_refs.provider_account_id": {"provider_accounts", "a"},
+	"wallets.tenant_id":                          {"tenants", "a"},
+	"ledger_transactions.tenant_id":              {"tenants", "a"},
+	"ledger_entries.tenant_id":                   {"tenants", "a"},
+	"holds.tenant_id":                            {"tenants", "a"},
+	"refunds.tenant_id":                          {"tenants", "a"},
+	"topups.tenant_id":                           {"tenants", "a"},
+	"adjustments.tenant_id":                      {"tenants", "a"},
+	"provider_costs.provider_account_id":         {"provider_accounts", "a"},
+	"message_requests.tenant_id":                 {"tenants", "a"},
+	"message_requests.api_key_id":                {"api_keys", "a"},
+	"message_requests.line_id":                   {"sender_lines", "a"},
+	"message_requests.template_id":               {"templates", "a"},
+	"messages.tenant_id":                         {"tenants", "a"},
+	"messages.account_id":                        {"provider_accounts", "a"},
+	"optouts.tenant_id":                          {"tenants", "a"},
+	"tenant_daily_usage.tenant_id":               {"tenants", "c"},
+	"tenant_send_pacing.tenant_id":               {"tenants", "c"},
+	"routing_rules.tenant_id":                    {"tenants", "a"},
+	"routing_circuits.account_id":                {"provider_accounts", "c"},
+	"dlr_polls.message_id":                       {"messages", "c"},
+	"dlr_polls.account_id":                       {"provider_accounts", "a"},
+	"inbound_messages.account_id":                {"provider_accounts", "a"},
+	"inbound_messages.tenant_id":                 {"tenants", "a"},
+	"inbound_cursors.account_id":                 {"provider_accounts", "c"},
+	"webhook_endpoints.tenant_id":                {"tenants", "a"},
+	"webhook_deliveries.tenant_id":               {"tenants", "a"},
+}
+
+// foreignKeys returns the single-column foreign keys between different
+// tables of the public schema as "table.column" → [referenced table, ON
+// DELETE action].
+func foreignKeys(t *testing.T, db *sql.DB) map[string][2]string {
+	t.Helper()
+	rows, err := db.QueryContext(context.Background(), `
+		SELECT c.conrelid::regclass::text, a.attname, c.confrelid::regclass::text, c.confdeltype::text
+		  FROM pg_constraint c
+		  JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+		 WHERE c.contype = 'f' AND cardinality(c.conkey) = 1 AND c.conrelid <> c.confrelid
+		   AND c.connamespace = 'public'::regnamespace`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[string][2]string{}
+	for rows.Next() {
+		var table, col, ref, del string
+		if err := rows.Scan(&table, &col, &ref, &del); err != nil {
+			t.Fatal(err)
+		}
+		out[table+"."+col] = [2]string{ref, del}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestCrossModuleForeignKeys(t *testing.T) {
+	db := freshDB(t)
+	ctx := context.Background()
+	if err := upFS(ctx, db, migrations.FS); err != nil {
+		t.Fatalf("up: %v", err)
+	}
+	check := func(want bool) {
+		t.Helper()
+		got := foreignKeys(t, db)
+		for col, fk := range crossModuleFKs {
+			g, ok := got[col]
+			switch {
+			case want && !ok:
+				t.Errorf("%s: no foreign key", col)
+			case want && g != [2]string{fk.ref, fk.onDelete}:
+				t.Errorf("%s: references %s on delete %s, want %s on delete %s", col, g[0], g[1], fk.ref, fk.onDelete)
+			case !want && ok:
+				t.Errorf("%s: foreign key still present after down", col)
+			}
+		}
+	}
+	check(true)
+
+	// The constraints bite: an orphaned id is refused, and a message's DLR
+	// poll row goes with the message.
+	tenant, account, request, message := ids.NewString(), ids.NewString(), ids.NewString(), ids.NewString()
+	if _, err := db.ExecContext(ctx, `INSERT INTO wallets (tenant_id, updated_at) VALUES ($1, now())`, tenant); err == nil ||
+		!strings.Contains(err.Error(), "wallets_tenant_id_fkey") {
+		t.Fatalf("wallet of an unknown tenant: %v", err)
+	}
+	for _, q := range []string{
+		`INSERT INTO tenants (id, name, type, contact_mobile, created_at, updated_at)
+			VALUES ('` + tenant + `', 't', 'company', '989120000000', now(), now())`,
+		`INSERT INTO provider_accounts (id, kind, name, status, config, config_updated_at, created_at, updated_at)
+			VALUES ('` + account + `', 'fake', 'a', 'active', '{}', now(), now(), now())`,
+		`INSERT INTO message_requests (id, tenant_id, live, source, kind, traffic_class, line_number, line_class,
+			recipients_total, rejected_total) VALUES ('` + request + `', '` + tenant + `', true, 'api', 'sms', 'bulk', '3000', 'service', 1, 0)`,
+		`INSERT INTO messages (id, request_id, tenant_id, live, seq, msisdn, operator, encoding, parts, traffic_class,
+			line_number, status, status_at, account_id, charge_state)
+			VALUES ('` + message + `', '` + request + `', '` + tenant + `', true, 0, '989121234567', 1, 1, 1, 'bulk',
+			'3000', 'SUBMITTED', now(), '` + account + `', 'none')`,
+		`INSERT INTO dlr_polls (message_id, account_id, msisdn, submitted_at, next_poll_at)
+			VALUES ('` + message + `', '` + account + `', '989121234567', now(), now())`,
+		`DELETE FROM messages WHERE id = '` + message + `'`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	var polls int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM dlr_polls`).Scan(&polls); err != nil || polls != 0 {
+		t.Fatalf("dlr_polls after deleting the message = %d, %v", polls, err)
+	}
+	if _, err := db.ExecContext(ctx, `DELETE FROM tenants WHERE id = $1`, tenant); err == nil ||
+		!strings.Contains(err.Error(), "message_requests_tenant_id_fkey") {
+		t.Fatalf("deleting a tenant with message history: %v", err)
+	}
+
+	// The migration is reversible (rolled back alone, whatever came after).
+	files, err := fs.Glob(migrations.FS, "*_foundation_crossmodule_fks.sql")
+	if err != nil || len(files) != 1 {
+		t.Fatalf("cross-module FK migration: %v %v", files, err)
+	}
+	version, err := strconv.ParseInt(files[0][:14], 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := newProvider(db, migrations.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.ApplyVersion(ctx, version, false); err != nil {
+		t.Fatalf("down %s: %v", files[0], err)
+	}
+	check(false)
+	if err := upFS(ctx, db, migrations.FS); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+	check(true)
 }

@@ -60,6 +60,12 @@ func (Templates) CreateTemplate(ctx context.Context, q db.Querier, t templates.T
 		t.ID, t.TenantID, string(t.Kind), t.Body, t.ParamCount, string(t.Status)); err != nil {
 		return templates.Template{}, fmt.Errorf("devcore: create template: %w", err)
 	}
+	if err := shadowTenant(ctx, q, t.TenantID, ""); err != nil {
+		return templates.Template{}, err
+	}
+	if err := shadowTemplate(ctx, q, t.ID, t.TenantID, string(t.Kind)); err != nil {
+		return templates.Template{}, err
+	}
 	return t, nil
 }
 

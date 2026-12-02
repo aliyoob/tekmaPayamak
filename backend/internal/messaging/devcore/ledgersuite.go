@@ -18,10 +18,10 @@ import (
 )
 
 // LedgerEnv is what RunLedgerSuite needs from an implementation: the pool
-// its tables live in, the ledger, and a way to fund a tenant. credit is
-// called once for every tenant id before the suite uses it (an
-// implementation that needs a tenant row may create it there); amount is
-// always > 0.
+// its tables live in (a fully migrated database), the ledger, and a way to
+// fund a tenant. For every tenant id the suite uses it first inserts a
+// tenants row (the real ledger's tables reference tenants), then calls
+// Credit once; amount is always > 0.
 type LedgerEnv struct {
 	Pool   *pgxpool.Pool
 	Ledger billing.Ledger
@@ -61,6 +61,10 @@ type ledgerSuite struct{ env LedgerEnv }
 func (s *ledgerSuite) tenant(t *testing.T, funds money.Rial) string {
 	t.Helper()
 	id := ids.NewString()
+	// A tenants row first: the real ledger's tables reference it.
+	if err := shadowTenant(context.Background(), s.env.Pool, id, "ledger suite"); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.env.Credit(context.Background(), id, funds); err != nil {
 		t.Fatalf("credit: %v", err)
 	}

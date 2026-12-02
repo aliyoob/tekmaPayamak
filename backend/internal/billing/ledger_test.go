@@ -21,9 +21,33 @@ import (
 	"tekmapayamak/internal/tenant"
 )
 
+// newTenantRow inserts a minimal tenants row: billing's tenant_id columns
+// reference tenants (cross-module foreign keys).
+func newTenantRow(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	id := ids.NewString()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO tenants (id, name, type, contact_mobile, created_at, updated_at)
+		VALUES ($1, $2, 'company', '989120000000', now(), now())`, id, "tenant "+id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// newAccountRow inserts a minimal provider_accounts row (provider_costs
+// references it).
+func newAccountRow(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	id := ids.NewString()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO provider_accounts (id, kind, name, status, config, config_updated_at, created_at, updated_at)
+		VALUES ($1, 'fake', $2, 'active', '{"kind":"fake"}', now(), now(), now())`, id, "account "+id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 func fund(t *testing.T, pool *pgxpool.Pool, l *billing.PGLedger, funds money.Rial) string {
 	t.Helper()
-	tn := ids.NewString()
+	tn := newTenantRow(t, pool)
 	if funds == 0 {
 		return tn
 	}

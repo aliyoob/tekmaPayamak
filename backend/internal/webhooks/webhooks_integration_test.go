@@ -43,6 +43,18 @@ func newTestService(t *testing.T) *Service {
 	return &Service{DB: pool, Box: box, Jobs: jc, Log: log, AllowPrivate: true}
 }
 
+// newTenant inserts a minimal tenants row (webhook_endpoints.tenant_id and
+// webhook_deliveries.tenant_id reference tenants) and returns its id.
+func newTenant(t *testing.T, s *Service) string {
+	t.Helper()
+	id := ids.NewString()
+	if _, err := s.DB.Exec(context.Background(), `INSERT INTO tenants (id, name, type, contact_mobile, created_at, updated_at)
+		VALUES ($1, $2, 'company', '989120000000', now(), now())`, id, "tenant "+id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 // received is one request captured by the test receiver.
 type received struct {
 	header http.Header
@@ -121,7 +133,7 @@ func create(t *testing.T, s *Service, tenantID, url string, enabled bool, events
 func TestIntegrationEnqueueFanOut(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
-	tenantA, tenantB := ids.NewString(), ids.NewString()
+	tenantA, tenantB := newTenant(t, s), newTenant(t, s)
 	url := "http://127.0.0.1:1/hook"
 	status, _ := create(t, s, tenantA, url, true, EventMessageStatusChanged)
 	both, _ := create(t, s, tenantA, url, true, EventInboundReceived, EventMessageStatusChanged)
@@ -187,7 +199,7 @@ func TestIntegrationEnqueueFanOut(t *testing.T) {
 func TestIntegrationDeliverSuccess(t *testing.T) {
 	s := newTestService(t)
 	rc := newReceiver(t, http.StatusNoContent, "")
-	tenant := ids.NewString()
+	tenant := newTenant(t, s)
 	ep, secret := create(t, s, tenant, rc.srv.URL+"/hook?token=abc", true, EventMessageStatusChanged)
 	enqueue(t, s, tenant, EventMessageStatusChanged, "evt_ok", map[string]any{"messageId": "m1"})
 	d := deliveriesOf(t, s, ep.ID)[0]
@@ -238,7 +250,7 @@ func jsonEqual(a, b []byte) bool {
 func TestIntegrationDeliverFailureAndFinal(t *testing.T) {
 	s := newTestService(t)
 	rc := newReceiver(t, http.StatusInternalServerError, "boom")
-	tenant := ids.NewString()
+	tenant := newTenant(t, s)
 	ep, _ := create(t, s, tenant, rc.srv.URL, true, EventInboundReceived)
 	enqueue(t, s, tenant, EventInboundReceived, "evt_fail", map[string]any{"from": "989121234567"})
 	d := deliveriesOf(t, s, ep.ID)[0]
@@ -293,7 +305,7 @@ func TestIntegrationReplayRotateDisable(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
 	rc := newReceiver(t, http.StatusOK, "ok")
-	tenant := ids.NewString()
+	tenant := newTenant(t, s)
 	ep, oldSecret := create(t, s, tenant, rc.srv.URL, true, EventMessageStatusChanged)
 	enqueue(t, s, tenant, EventMessageStatusChanged, "evt_r", map[string]int{"n": 1})
 	d := deliveriesOf(t, s, ep.ID)[0]
@@ -376,7 +388,7 @@ func TestIntegrationReplayRotateDisable(t *testing.T) {
 func TestIntegrationEndpointCRUDAndLists(t *testing.T) {
 	s := newTestService(t)
 	ctx := context.Background()
-	tenant := ids.NewString()
+	tenant := newTenant(t, s)
 	var created []Endpoint
 	for i := 0; i < 5; i++ {
 		ep, secret := create(t, s, tenant, "http://127.0.0.1:1/h", true, EventMessageStatusChanged)
@@ -385,7 +397,7 @@ func TestIntegrationEndpointCRUDAndLists(t *testing.T) {
 		}
 		created = append(created, ep)
 	}
-	create(t, s, ids.NewString(), "http://127.0.0.1:1/other", true, EventInboundReceived)
+	create(t, s, newTenant(t, s), "http://127.0.0.1:1/other", true, EventInboundReceived)
 
 	var all []Endpoint
 	cursor := ""

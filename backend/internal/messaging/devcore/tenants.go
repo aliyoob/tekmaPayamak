@@ -98,6 +98,9 @@ func (Tenants) CreateTenant(ctx context.Context, q db.Querier, spec TenantSpec) 
 	if err != nil {
 		return tenant.Tenant{}, fmt.Errorf("devcore: create tenant: %w", err)
 	}
+	if err := shadowTenant(ctx, q, t.ID, t.Name); err != nil {
+		return tenant.Tenant{}, err
+	}
 	return t, nil
 }
 
@@ -194,6 +197,12 @@ func (Tenants) CreateAPIKey(ctx context.Context, q db.Querier, tenantID string, 
 		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 		keyID, tenantID, body[:keyPrefixLen], sum[:], sc, live, allowedIPs); err != nil {
 		return "", "", fmt.Errorf("devcore: create api key: %w", err)
+	}
+	if err := shadowTenant(ctx, q, tenantID, ""); err != nil {
+		return "", "", err
+	}
+	if err := shadowAPIKey(ctx, q, keyID, tenantID, live); err != nil {
+		return "", "", err
 	}
 	return raw, keyID, nil
 }

@@ -48,6 +48,11 @@ func TestWireCore(t *testing.T) {
 	tn := ids.NewString()
 	var hold string
 	if err := db.WithTx(ctx, a.DB, func(tx pgx.Tx) error {
+		// wallets.tenant_id references tenants (cross-module FK).
+		if _, err := tx.Exec(ctx, `INSERT INTO tenants (id, name, type, contact_mobile, created_at, updated_at)
+			VALUES ($1, 'wire core', 'company', '989120000000', now(), now())`, tn); err != nil {
+			return err
+		}
 		if _, err := l.Credit(ctx, tx, tn, billing.KindTopup, 100, "topup:x", ""); err != nil {
 			return err
 		}

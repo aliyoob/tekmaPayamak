@@ -113,6 +113,9 @@ func (Lines) CreateLine(ctx context.Context, q db.Querier, l lines.Line) (lines.
 		l.ProviderAccountIDs); err != nil {
 		return lines.Line{}, fmt.Errorf("devcore: create line: %w", err)
 	}
+	if err := shadowLine(ctx, q, l.ID, string(l.Type)); err != nil {
+		return lines.Line{}, err
+	}
 	return l, nil
 }
 

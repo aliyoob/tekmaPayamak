@@ -104,6 +104,9 @@ func (s ProviderAccounts) CreateAccount(ctx context.Context, q db.Querier, spec 
 		spec.ID, string(spec.Kind), spec.Name, cfg, spec.Secret, spec.MaxQPS, spec.MaxConcurrency); err != nil {
 		return provideraccounts.Record{}, fmt.Errorf("devcore: create provider account: %w", err)
 	}
+	if err := shadowAccount(ctx, q, spec.ID, string(spec.Kind)); err != nil {
+		return provideraccounts.Record{}, err
+	}
 	return s.Get(ctx, q, spec.ID)
 }
 

@@ -106,7 +106,7 @@ func TestPricerQuote(t *testing.T) {
 	}
 
 	// Provider costs: cheapest matching account.
-	acc1, acc2 := ids.NewString(), ids.NewString()
+	acc1, acc2 := newAccountRow(t, pool), newAccountRow(t, pool)
 	if _, err := p.CreateCostVersion(ctx, acc1, time.Time{}, []billing.Item{{Channel: billing.ChannelSMS, Operator: "any", Encoding: "any", LineClass: "any", Unit: 90}}, "", admin); err != nil {
 		t.Fatal(err)
 	}

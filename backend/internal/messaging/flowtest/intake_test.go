@@ -98,7 +98,12 @@ func TestInsufficientFundsAndDailyLimit(t *testing.T) {
 
 func TestIdempotencyKey(t *testing.T) {
 	h := newHarness(t)
-	in := messaging.SendInput{APIKeyID: "01a23403-ff66-7b56-b91a-c5c84575c427", IdempotencyKey: "k-1", RequestHash: "h1",
+	// message_requests.api_key_id references api_keys: use a key that exists.
+	_, keyID, err := h.core.Tenants.CreateAPIKey(h.ctx, h.pool, h.tenant.ID, true, devcore.AllScopes(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := messaging.SendInput{APIKeyID: keyID, IdempotencyKey: "k-1", RequestHash: "h1",
 		Recipients: []string{"09121111111"}}
 	first := h.send(in)
 	again := h.send(in)
@@ -106,7 +111,7 @@ func TestIdempotencyKey(t *testing.T) {
 		t.Fatalf("replay = %+v", again)
 	}
 	in.RequestHash = "h2"
-	_, err := h.trySend(in)
+	_, err = h.trySend(in)
 	wantCode(t, err, http.StatusUnprocessableEntity, messaging.CodeIdempotencyReused)
 	if n := h.count(`SELECT count(*) FROM messages`); n != 1 {
 		t.Fatalf("messages = %d", n)
