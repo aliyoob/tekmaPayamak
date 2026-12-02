@@ -83,7 +83,9 @@ const messageCols = `id, request_id, tenant_id, live, seq, msisdn, operator, bod
 	provider_ref, error_code, error_message, price_net, price_vat, price_levy, cost, price_list_id, hold_id,
 	charge_state, submitted_at, final_at, created_at, updated_at`
 
-func scanMessage(row pgx.Row) (*Message, error) {
+// scanMessage scans messageCols, then extra destinations for columns the
+// query selects after them.
+func scanMessage(row pgx.Row, extra ...any) (*Message, error) {
 	var (
 		m                                                     Message
 		body, account, batch, pref, ecode, emsg, plist, holdS *string
@@ -91,10 +93,11 @@ func scanMessage(row pgx.Row) (*Message, error) {
 		class, status, charge                                 string
 		net, vat, levy, cost                                  int64
 	)
-	if err := row.Scan(&m.ID, &m.RequestID, &m.TenantID, &m.Live, &m.Seq, &m.MSISDN, &op, &body, &enc, &m.Parts, &class,
+	dest := []any{&m.ID, &m.RequestID, &m.TenantID, &m.Live, &m.Seq, &m.MSISDN, &op, &body, &enc, &m.Parts, &class,
 		&m.LineNumber, &status, &m.StatusAt, &m.NotBefore, &account, &m.TriedAccounts, &m.Attempts, &batch,
 		&pref, &ecode, &emsg, &net, &vat, &levy, &cost, &plist, &holdS,
-		&charge, &m.SubmittedAt, &m.FinalAt, &m.CreatedAt, &m.UpdatedAt); err != nil {
+		&charge, &m.SubmittedAt, &m.FinalAt, &m.CreatedAt, &m.UpdatedAt}
+	if err := row.Scan(append(dest, extra...)...); err != nil {
 		return nil, err
 	}
 	m.Operator, m.Encoding = msisdn.Operator(op), smsparts.Encoding(enc)

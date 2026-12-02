@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -64,4 +65,16 @@ func (s *Service) RequestByCustomer(ctx context.Context, tenantID string, kind K
 		userID = ""
 	}
 	return s.Create(ctx, tenantID, kind, title, body, userID)
+}
+
+// RejectedSince reports whether one of tenantID's templates was rejected
+// at or after since (the portal dashboard's template_rejected alert).
+func (s *Service) RejectedSince(ctx context.Context, q db.Querier, tenantID string, since time.Time) (bool, error) {
+	if _, err := uuid.Parse(tenantID); err != nil {
+		return false, nil
+	}
+	var ok bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM templates WHERE tenant_id = $1 AND status = 'rejected'
+		AND reviewed_at >= $2)`, tenantID, since).Scan(&ok)
+	return ok, err
 }
