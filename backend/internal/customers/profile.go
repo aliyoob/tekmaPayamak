@@ -266,7 +266,7 @@ func (s *Service) SetupTOTP(ctx context.Context, userID string) (TOTPEnrollment,
 			return err
 		}
 		out = TOTPEnrollment{Secret: secret, OTPAuthURL: iam.TOTPURL(s.cfg.Issuer, mobile, secret)}
-		return nil
+		return audit.Record(ctx, tx, now, audit.Entry{Action: "customer.totp_setup", EntityType: "customer_user", EntityID: userID})
 	})
 	return out, err
 }
