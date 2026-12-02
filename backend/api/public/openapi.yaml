@@ -21,7 +21,12 @@ info:
       never held or charged (prices are 0), and the traffic does not count
       against the tenant's limits. Outcomes are simulated (accepted, then
       DELIVERED) and webhooks fire as for live traffic. `sandbox: true` marks
-      such requests and messages.
+      such requests and messages. Each key sees only the traffic of its own
+      mode: a sandbox key reads, lists and cancels only sandbox requests and
+      messages (a live one is 404 `not_found`, and the reverse), and its
+      inbound list is always empty (inbound SMS are real messages).
+    - Client IP: the TCP peer, or behind the platform's reverse proxy the
+      client address it forwards; IP allowlists check that address.
     - Idempotency: send operations accept `Idempotency-Key`. Repeating a key
       with the same body (same operation, same API key) returns the original
       response with the header `Idempotency-Replayed: true`; the same key with

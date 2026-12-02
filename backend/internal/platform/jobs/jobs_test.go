@@ -86,3 +86,11 @@ func TestValidateQueue(t *testing.T) {
 		})
 	}
 }
+
+func TestSubmitWorkers(t *testing.T) {
+	for in, want := range map[int]int{0: DefaultSubmitWorkers, -3: DefaultSubmitWorkers, 1: 1, 7: 7, 100: 100, 5000: MaxSubmitWorkers} {
+		if got := SubmitWorkers(in); got != want {
+			t.Errorf("SubmitWorkers(%d) = %d, want %d", in, got, want)
+		}
+	}
+}

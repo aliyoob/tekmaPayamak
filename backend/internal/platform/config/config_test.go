@@ -31,6 +31,7 @@ func TestValidate(t *testing.T) {
 	}{
 		{"defaults are valid", func(*Config) {}, ""},
 		{"unknown env", func(c *Config) { c.Env = "qa" }, "TEKMA_ENV"},
+		{"missing env", func(c *Config) { c.Env = "" }, "TEKMA_ENV is required"},
 		{"missing database url", func(c *Config) { c.DatabaseURL = "" }, "DATABASE_URL"},
 		{"missing secretbox", func(c *Config) { c.SecretboxActiveKey = "" }, "SECRETBOX_KEYS"},
 		{"log level warn", func(c *Config) { c.LogLevel = "WARN" }, ""},
@@ -92,6 +93,8 @@ func TestLoad(t *testing.T) {
 		"PROVIDER_HTTP_TIMEOUT":       "",
 		"WORKER_SOFT_STOP_TIMEOUT":    "",
 		"PROVIDER_BASE_URL_ALLOWLIST": "",
+		"ADMIN_TRUSTED_PROXIES":       "",
+		"PUBLIC_TRUSTED_PROXIES":      "",
 	}
 	tests := []struct {
 		name    string
@@ -142,6 +145,24 @@ func TestLoad(t *testing.T) {
 		{name: "zero rejected", env: map[string]string{"SHUTDOWN_TIMEOUT": "0"}, wantErr: "SHUTDOWN_TIMEOUT"},
 		{name: "unparseable duration", env: map[string]string{"PROVIDER_HTTP_TIMEOUT": "soon"}, wantErr: "PROVIDER_HTTP_TIMEOUT"},
 		{name: "bad bool", env: map[string]string{"ADMIN_ALLOW_PUBLIC": "maybe"}, wantErr: "ADMIN_ALLOW_PUBLIC"},
+		{name: "unset env is refused", env: map[string]string{"TEKMA_ENV": ""}, wantErr: "TEKMA_ENV is required"},
+		{
+			name: "trusted proxies",
+			env:  map[string]string{"ADMIN_TRUSTED_PROXIES": " 10.0.0.5, 192.168.0.0/16 ,::1", "PUBLIC_TRUSTED_PROXIES": "::ffff:10.1.0.0/112"},
+			check: func(t *testing.T, c Config) {
+				var got []string
+				for _, p := range c.AdminTrustedProxies {
+					got = append(got, p.String())
+				}
+				if want := []string{"10.0.0.5/32", "192.168.0.0/16", "::1/128"}; !slices.Equal(got, want) {
+					t.Fatalf("AdminTrustedProxies = %q, want %q", got, want)
+				}
+				if len(c.PublicTrustedProxies) != 1 || c.PublicTrustedProxies[0].String() != "10.1.0.0/16" {
+					t.Fatalf("PublicTrustedProxies = %v", c.PublicTrustedProxies)
+				}
+			},
+		},
+		{name: "bad trusted proxy", env: map[string]string{"ADMIN_TRUSTED_PROXIES": "next.internal"}, wantErr: "ADMIN_TRUSTED_PROXIES"},
 		{
 			name: "gateway metrics addr",
 			env:  map[string]string{"GATEWAY_METRICS_ADDR": "127.0.0.1:8483"},

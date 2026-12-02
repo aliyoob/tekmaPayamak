@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log/slog"
 	"math"
-	"net"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -12,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"tekmapayamak/internal/audit"
 	"tekmapayamak/internal/platform/clock"
 	"tekmapayamak/internal/platform/httpx"
 	"tekmapayamak/internal/tenant"
@@ -19,9 +19,10 @@ import (
 
 // authenticate resolves "Authorization: Bearer sk_live_…|sk_test_…" to a
 // tenant.APIKeyPrincipal (tenant.WithAPIKey). Keys are never accepted in
-// the URL. The client IP is the TCP peer: a reverse proxy in front must be
-// configured before X-Forwarded-For can be trusted (see handoff).
-func authenticate(dir tenant.Directory, log *slog.Logger) func(http.Handler) http.Handler {
+// the URL. The client IP, which a key's IP allowlist checks, is
+// httpx.ClientIP: the TCP peer, or the X-Forwarded-For client when the
+// peer is one of trusted (PUBLIC_TRUSTED_PROXIES).
+func authenticate(dir tenant.Directory, log *slog.Logger, trusted []netip.Prefix) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, ok := bearer(r.Header.Get("Authorization"))
@@ -30,7 +31,8 @@ func authenticate(dir tenant.Directory, log *slog.Logger) func(http.Handler) htt
 				httpx.WriteError(w, r, log, httpx.Unauthorized())
 				return
 			}
-			p, err := dir.AuthenticateAPIKey(r.Context(), raw, clientIP(r))
+			ip := httpx.ClientIP(r, trusted)
+			p, err := dir.AuthenticateAPIKey(r.Context(), raw, ip)
 			switch {
 			case errors.Is(err, tenant.ErrIPNotAllowed):
 				httpx.WriteError(w, r, log, &httpx.Error{Status: http.StatusForbidden, Code: "ip_not_allowed",
@@ -44,7 +46,11 @@ func authenticate(dir tenant.Directory, log *slog.Logger) func(http.Handler) htt
 				httpx.WriteError(w, r, log, httpx.Internal(err))
 				return
 			}
-			next.ServeHTTP(w, r.WithContext(tenant.WithAPIKey(r.Context(), p)))
+			ctx := tenant.WithAPIKey(r.Context(), p)
+			// Mutations made for the key (e.g. a cancel) are audited as it.
+			ctx = audit.WithActor(ctx, audit.Actor{Type: audit.ActorAPIKey, ID: p.KeyID, IP: addrString(ip),
+				RequestID: httpx.RequestID(r.Context())})
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }
@@ -56,18 +62,6 @@ func bearer(h string) (string, bool) {
 	}
 	token = strings.TrimSpace(token)
 	return token, token != ""
-}
-
-func clientIP(r *http.Request) netip.Addr {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	ip, err := netip.ParseAddr(host)
-	if err != nil {
-		return netip.Addr{}
-	}
-	return ip.Unmap()
 }
 
 // RateLimit is the per-API-key token bucket: Rate requests per second,
@@ -152,4 +146,12 @@ func (l *limiter) middleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// addrString is a's text form, "" for the zero Addr.
+func addrString(a netip.Addr) string {
+	if !a.IsValid() {
+		return ""
+	}
+	return a.String()
 }

@@ -151,6 +151,32 @@ func TestWorkersLifecycle(t *testing.T) {
 		}
 	})
 
+	t.Run("EnsureQueue with another size resizes a worked queue", func(t *testing.T) {
+		q := jobs.SubmitQueue("0192f5c4-7b1e-7c3a-9d2e-1f0a3b4c5d6f")
+		if err := a.EnsureQueue(ctx, q, 1); err != nil {
+			t.Fatalf("EnsureQueue: %v", err)
+		}
+		if a.ShuttingDown() {
+			t.Fatal("ShuttingDown before any stop")
+		}
+		if err := a.EnsureQueue(ctx, q, 3); err != nil {
+			t.Fatalf("EnsureQueue resize: %v", err)
+		}
+		a.mu.Lock()
+		size := a.queues[q].MaxWorkers
+		a.mu.Unlock()
+		if size != 3 {
+			t.Fatalf("queue size = %d, want 3", size)
+		}
+		if _, err := a.Jobs.Insert(ctx, echoArgs{Tag: "resized"}, &river.InsertOpts{Queue: q}); err != nil {
+			t.Fatalf("Insert: %v", err)
+		}
+		waitTag(t, echo.seen, "resized")
+		if err := a.RemoveQueue(ctx, q); err != nil {
+			t.Fatalf("RemoveQueue: %v", err)
+		}
+	})
+
 	t.Run("AddQueue after start behaves like EnsureQueue", func(t *testing.T) {
 		a.AddQueue("late_added", 1)
 		if _, err := a.Jobs.Insert(ctx, echoArgs{Tag: "late_added"}, &river.InsertOpts{Queue: "late_added"}); err != nil {
@@ -169,6 +195,9 @@ func TestWorkersLifecycle(t *testing.T) {
 			t.Fatal("slow job never started")
 		}
 		cancel() // SIGTERM in the mains
+		if !a.ShuttingDown() {
+			t.Fatal("ShuttingDown = false after the StartWorkers context ended")
+		}
 		done := make(chan struct{})
 		go func() { a.Close(); close(done) }()
 		if err := <-slow.finished; err != nil {

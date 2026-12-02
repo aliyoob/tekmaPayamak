@@ -194,12 +194,20 @@ type Deps struct {
 	Webhooks EventPublisher
 	// DLR may be set after New (package dlr depends on Service).
 	DLR DLRScheduler
+
+	// ShuttingDown reports that this process began stopping its workers
+	// (App.ShuttingDown). A submit job then stops before claiming its next
+	// chunk, so no provider call starts that the soft stop could cut off.
+	// Optional: nil never shuts down.
+	ShuttingDown func() bool
 }
 
 // Service is the messaging core: intake, submit worker, status changes and
 // their billing effects, cancel and AMBIGUOUS resolution.
 type Service struct {
 	Deps
+
+	qps *qpsLimiters
 }
 
 // New returns the messaging service.
@@ -210,5 +218,8 @@ func New(d Deps) *Service {
 	if d.Log == nil {
 		d.Log = slog.New(slog.DiscardHandler)
 	}
-	return &Service{Deps: d}
+	return &Service{Deps: d, qps: newQPSLimiters()}
 }
+
+// shuttingDown reports whether this process is stopping its workers.
+func (s *Service) shuttingDown() bool { return s.ShuttingDown != nil && s.ShuttingDown() }

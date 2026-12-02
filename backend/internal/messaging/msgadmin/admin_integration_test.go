@@ -7,10 +7,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
 
+	"tekmapayamak/internal/audit"
 	"tekmapayamak/internal/iam"
 	"tekmapayamak/internal/inbound"
 	"tekmapayamak/internal/messaging"
@@ -81,7 +83,10 @@ func TestAdminEndpoints(t *testing.T) {
 	r.Route("/admin/v1", func(r chi.Router) {
 		r.Use(func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				next.ServeHTTP(w, r.WithContext(iam.WithAdmin(r.Context(), iam.AdminPrincipal{ID: "a", Permissions: perms})))
+				// The Admin API gate sets both the admin and the audit actor.
+				ctx := iam.WithAdmin(r.Context(), iam.AdminPrincipal{ID: "a", Permissions: perms})
+				ctx = audit.WithActor(ctx, audit.Actor{Type: audit.ActorAdmin, ID: "a", Name: "Admin A", IP: "203.0.113.5"})
+				next.ServeHTTP(w, r.WithContext(ctx))
 			})
 		})
 		srv.Mount(r)
@@ -238,4 +243,45 @@ func TestAdminEndpoints(t *testing.T) {
 	expect(code, 400, out, "bad cursor")
 	code, out = c.do(http.MethodPost, "/messages/01a23403-ff66-7b56-b91a-c5c84575c427/resolve", map[string]any{"decision": "failed"})
 	expect(code, 404, out, "resolve unknown")
+
+	// Every mutation above is in the audit log with its admin, once, and
+	// no webhook secret is.
+	for _, action := range []string{"content_rule.create", "content_rule.update", "content_rule.delete",
+		"routing_rule.create", "routing_rule.update", "routing_rule.delete", "circuit.reset",
+		"blacklist.add", "blacklist.remove", "optout.add", "optout.remove",
+		"webhook_endpoint.create", "webhook_endpoint.update", "webhook_endpoint.rotate_secret", "webhook_endpoint.delete"} {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE action = $1 AND actor_type = 'admin'
+			AND actor_id = 'a' AND ip = '203.0.113.5'`, action).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 {
+			t.Errorf("audit %s: %d rows, want 1", action, n)
+		}
+	}
+	var before, after string
+	if err := pool.QueryRow(ctx, `SELECT coalesce(before::text, ''), coalesce(after::text, '') FROM audit_logs
+		WHERE action = 'webhook_endpoint.update'`).Scan(&before, &after); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(before, `"message.status_changed"`) || !strings.Contains(after, `"inbound.received"`) {
+		t.Fatalf("endpoint update audit before=%s after=%s", before, after)
+	}
+	var leaked int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE coalesce(before::text, '') LIKE '%whsec_%'
+		OR coalesce(after::text, '') LIKE '%whsec_%'`).Scan(&leaked); err != nil {
+		t.Fatal(err)
+	}
+	if leaked != 0 {
+		t.Fatal("a webhook secret reached the audit log")
+	}
+	// Failed mutations write nothing.
+	var bad int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE action IN ('content_rule.create', 'routing_rule.create')
+		AND after::text LIKE '%"bad"%'`).Scan(&bad); err != nil {
+		t.Fatal(err)
+	}
+	if bad != 0 {
+		t.Fatal("a refused mutation was audited")
+	}
 }

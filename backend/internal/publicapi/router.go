@@ -47,7 +47,7 @@ func newRouter(a *app.App, rl RateLimit) http.Handler {
 			return
 		}
 		r.Use(func(next http.Handler) http.Handler { return http.MaxBytesHandler(next, MaxBodyBytes) })
-		r.Use(authenticate(a.Tenants, a.Log))
+		r.Use(authenticate(a.Tenants, a.Log, a.Cfg.PublicTrustedProxies))
 		r.Use(newLimiter(rl, a.Clock).middleware)
 		srv := &server{app: a, svc: svc}
 		reqErr := httpx.RequestErrorHandler(a.Log, MaxBodyBytes)

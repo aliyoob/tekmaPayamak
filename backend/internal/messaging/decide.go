@@ -43,6 +43,11 @@ type decision struct {
 	// retryable: when failover finds no other account, retrying on the same
 	// account is acceptable (transient / rate limited).
 	retryable bool
+	// ambiguous: the call may have gone out (actFailover of an OTP after an
+	// AMBIGUOUS submit). The first attempt's refs are kept in the timeline,
+	// and with no other account left the message becomes AMBIGUOUS, never
+	// FAILED: a send that may have reached the provider is not released.
+	ambiguous bool
 }
 
 // decideError classifies a whole-call error (or a per-recipient error) by
@@ -53,11 +58,7 @@ func decideError(pe *providers.Error, class routing.TrafficClass, attempts int, 
 	case pe.RouteIndependent():
 		d.act, d.final = actFinal, pe.FinalStatus()
 	case pe.Class == providers.ClassAmbiguous:
-		if idempotent && attempts < MaxSameRouteAttempts {
-			d.act, d.delay = actRetry, retryDelay(pe, class, attempts)
-		} else {
-			d.act = actAmbiguous
-		}
+		return decideAmbiguous(pe, class, attempts, idempotent)
 	case pe.Class == providers.ClassTransient || pe.Class == providers.ClassRateLimited:
 		d.transient = pe.Class == providers.ClassTransient && pe.EffectiveScope() == providers.ScopeAccount
 		d.retryable = true
@@ -96,13 +97,27 @@ func decideResult(rr providers.RecipientResult, class routing.TrafficClass, atte
 		d.transient = false // one recipient never trips the account breaker
 		return d
 	case providers.OutcomeAmbiguous:
-		if idempotent && attempts < MaxSameRouteAttempts {
-			return decision{act: actRetry, err: rr.Err, delay: retryDelay(rr.Err, class, attempts)}
-		}
-		return decision{act: actAmbiguous, err: rr.Err}
+		return decideAmbiguous(rr.Err, class, attempts, idempotent)
 	}
 	return decision{act: actAmbiguous, err: &providers.Error{Class: providers.ClassAmbiguous,
 		Scope: providers.ScopeRecipient, Code: "messaging.unknown_outcome"}}
+}
+
+// decideAmbiguous handles a submit whose outcome is unknown (timeout after
+// the request was written, 5xx, undecodable answer). An idempotent call is
+// retried on the same account. Otherwise bulk and transactional messages
+// wait AMBIGUOUS for a provider report or an operator, but an OTP fails
+// over at once to another route (plan §2): its code expires long before an
+// operator could resolve it, and the user would rather get a second SMS
+// than none. If no other route is left the OTP stays AMBIGUOUS.
+func decideAmbiguous(pe *providers.Error, class routing.TrafficClass, attempts int, idempotent bool) decision {
+	switch {
+	case idempotent && attempts < MaxSameRouteAttempts:
+		return decision{act: actRetry, err: pe, delay: retryDelay(pe, class, attempts)}
+	case class == routing.ClassOTP:
+		return decision{act: actFailover, err: pe, ambiguous: true}
+	}
+	return decision{act: actAmbiguous, err: pe}
 }
 
 // retryDelay is RetryAfter when the provider gave one, else an exponential

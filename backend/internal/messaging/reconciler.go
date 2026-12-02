@@ -24,8 +24,8 @@ type AdapterCache interface {
 }
 
 // DefaultSubmitWorkers is the submit queue size of an account without
-// MaxConcurrency.
-const DefaultSubmitWorkers = 4
+// MaxConcurrency (jobs.SubmitWorkers).
+const DefaultSubmitWorkers = jobs.DefaultSubmitWorkers
 
 // Reconciler keeps one working process's submit queues and adapters in
 // line with the provider accounts (app.AddBackground "provider-accounts").
@@ -33,9 +33,13 @@ const DefaultSubmitWorkers = 4
 // fake kinds (PlacementAnyProcess) in cmd/worker, SMPP (PlacementGateway)
 // in cmd/smpp-gateway. For every active account it ensures
 // jobs.SubmitQueue(id); for accounts that became disabled or were deleted
-// it removes the queue (bounded) and invalidates the cached adapter. In
-// the gateway it also builds every active account's adapter at once, so
-// SMPP binds open at boot and re-bind after an edit (Version change).
+// it removes the queue (bounded) and invalidates the cached adapter, and
+// asks for the account's waiting messages to be rerouted at once
+// (Reroute). In the gateway it also builds every active account's adapter
+// at once, so SMPP binds open at boot and re-bind after an edit (Version
+// change). Queues are sized with jobs.SubmitWorkers(MaxConcurrency) on
+// every pass, so an edit of maxConcurrency resizes the queue
+// (App.EnsureQueue) within one Interval.
 type Reconciler struct {
 	Accounts  provideraccounts.Store
 	DB        db.Querier
@@ -45,6 +49,9 @@ type Reconciler struct {
 	InGateway bool
 	Interval  time.Duration
 	Log       *slog.Logger
+	// Reroute asks for the waiting messages of an account that left the
+	// active set to fail over (Service.EnqueueReroute). Optional.
+	Reroute func(ctx context.Context, accountID string) error
 
 	known map[string]string // account id → version handled
 }
@@ -95,12 +102,8 @@ func (r *Reconciler) Once(ctx context.Context) error {
 		}
 	}
 	for id, rec := range desired {
-		workers := rec.MaxConcurrency
-		if workers <= 0 {
-			workers = DefaultSubmitWorkers
-		}
 		qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		err := r.Queues.EnsureQueue(qctx, jobs.SubmitQueue(id), min(workers, 100))
+		err := r.Queues.EnsureQueue(qctx, jobs.SubmitQueue(id), jobs.SubmitWorkers(rec.MaxConcurrency))
 		cancel()
 		if err != nil {
 			r.Log.ErrorContext(ctx, "ensure submit queue", "account", id, "err", err)
@@ -117,6 +120,11 @@ func (r *Reconciler) Once(ctx context.Context) error {
 	for id := range r.known {
 		if _, ok := desired[id]; ok {
 			continue
+		}
+		if r.Reroute != nil {
+			if err := r.Reroute(ctx, id); err != nil {
+				r.Log.ErrorContext(ctx, "reroute waiting messages (the sweeper retries)", "account", id, "err", err)
+			}
 		}
 		qctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		err := r.Queues.RemoveQueue(qctx, jobs.SubmitQueue(id))

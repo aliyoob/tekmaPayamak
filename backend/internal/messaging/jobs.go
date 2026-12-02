@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
 
 	"tekmapayamak/internal/platform/jobs"
 	"tekmapayamak/internal/routing"
@@ -43,6 +44,30 @@ type SweepArgs struct{}
 
 // Kind implements river.JobArgs.
 func (SweepArgs) Kind() string { return "messaging.sweep" }
+
+// RerouteArgs fails over the waiting messages of a provider account that
+// is no longer usable (disabled or deleted): Service.RerouteAccount. It is
+// inserted by the reconciler when an account leaves the active set and by
+// the sweeper for any inactive account that still holds waiting messages,
+// on jobs.QueueControl so any working process runs it even when the
+// process that owned the account's queue is down. Unique per account while
+// queued or running.
+type RerouteArgs struct {
+	AccountID string `json:"accountId"`
+}
+
+// Kind implements river.JobArgs.
+func (RerouteArgs) Kind() string { return "messaging.reroute" }
+
+// uniqueWhileQueued keeps one pending or running copy of a job (completed
+// runs do not block the next one).
+var uniqueWhileQueued = []rivertype.JobState{rivertype.JobStateAvailable, rivertype.JobStatePending,
+	rivertype.JobStateRunning, rivertype.JobStateRetryable, rivertype.JobStateScheduled}
+
+func rerouteJob(accountID string) (RerouteArgs, *river.InsertOpts) {
+	return RerouteArgs{AccountID: accountID}, &river.InsertOpts{Queue: jobs.QueueControl, Priority: jobs.PriorityOTP,
+		MaxAttempts: 10, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: uniqueWhileQueued}}
+}
 
 // priorityOf maps a traffic class to a River priority (OTP first).
 func priorityOf(c routing.TrafficClass) int {

@@ -133,7 +133,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, log *slog.Logger, err er
 	}
 	rid := RequestID(r.Context())
 	if e.Status >= 500 && log != nil {
-		log.ErrorContext(r.Context(), "request failed", "err", err, "request_id", rid, "path", r.URL.Path)
+		log.ErrorContext(r.Context(), "request failed", "err", err, "request_id", rid, "path", LogPath(r.URL.Path))
 	}
 	w.Header().Set("Content-Type", "application/problem+json; charset=utf-8")
 	w.WriteHeader(e.Status)

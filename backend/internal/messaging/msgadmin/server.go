@@ -10,14 +10,17 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/oapi-codegen/nullable"
 
+	"tekmapayamak/internal/audit"
 	"tekmapayamak/internal/iam"
 	"tekmapayamak/internal/inbound"
 	"tekmapayamak/internal/messaging"
 	"tekmapayamak/internal/messaging/msgadmin/msgadmingen"
 	"tekmapayamak/internal/platform/clock"
+	"tekmapayamak/internal/platform/db"
 	"tekmapayamak/internal/platform/httpx"
 	"tekmapayamak/internal/platform/msisdn"
 	"tekmapayamak/internal/provideraccounts"
@@ -43,6 +46,27 @@ type Server struct {
 }
 
 var _ msgadmingen.StrictServerInterface = (*Server)(nil)
+
+func (s *Server) now() time.Time {
+	if s.Clock == nil {
+		return time.Now().UTC()
+	}
+	return s.Clock.Now().UTC()
+}
+
+// audited runs a mutation in one transaction with its audit log entry
+// (actor from ctx: the admin session, set by the Admin API gate). Every
+// mutating operation of this API is audited, here or in the service method
+// it calls (messaging cancel/resolve, webhooks).
+func (s *Server) audited(ctx context.Context, fn func(tx pgx.Tx) (audit.Entry, error)) error {
+	return db.WithTx(ctx, s.DB, func(tx pgx.Tx) error {
+		e, err := fn(tx)
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, s.now(), e)
+	})
+}
 
 // Mount registers the routes on r (inside the authenticated /admin/v1
 // group). Every operation is authorized by OperationPermissions; an
@@ -359,7 +383,13 @@ func (s *Server) AddBlacklistEntry(ctx context.Context, req msgadmingen.AddBlack
 	if req.Body.Reason != nil {
 		reason = *req.Body.Reason
 	}
-	e, err := s.Messages.AddBlacklist(ctx, s.DB, req.Body.Msisdn, reason, "admin", actor(ctx))
+	var e messaging.BlacklistEntry
+	err := s.audited(ctx, func(tx pgx.Tx) (audit.Entry, error) {
+		var err error
+		e, err = s.Messages.AddBlacklist(ctx, tx, req.Body.Msisdn, reason, "admin", actor(ctx))
+		return audit.Entry{Action: "blacklist.add", EntityType: "blacklist_entry", EntityID: e.MSISDN,
+			After: map[string]any{"msisdn": e.MSISDN, "reason": e.Reason, "source": e.Source}}, err
+	})
 	if err != nil {
 		return nil, mapErr(err, "blacklist entry")
 	}
@@ -368,7 +398,12 @@ func (s *Server) AddBlacklistEntry(ctx context.Context, req msgadmingen.AddBlack
 
 // RemoveBlacklistEntry implements msgadmingen.StrictServerInterface.
 func (s *Server) RemoveBlacklistEntry(ctx context.Context, req msgadmingen.RemoveBlacklistEntryRequestObject) (msgadmingen.RemoveBlacklistEntryResponseObject, error) {
-	if err := s.Messages.RemoveBlacklist(ctx, s.DB, req.Msisdn); err != nil {
+	err := s.audited(ctx, func(tx pgx.Tx) (audit.Entry, error) {
+		n, _ := msisdn.Normalize(req.Msisdn)
+		return audit.Entry{Action: "blacklist.remove", EntityType: "blacklist_entry", EntityID: n,
+			Before: map[string]any{"msisdn": n}}, s.Messages.RemoveBlacklist(ctx, tx, req.Msisdn)
+	})
+	if err != nil {
 		return nil, mapErr(err, "blacklist entry")
 	}
 	return msgadmingen.RemoveBlacklistEntry204Response{}, nil
@@ -401,7 +436,13 @@ func (s *Server) AddOptout(ctx context.Context, req msgadmingen.AddOptoutRequest
 	if req.Body == nil {
 		return nil, httpx.BadRequest(httpx.CodeInvalidJSON, "Invalid JSON body")
 	}
-	o, err := s.Messages.AddOptOut(ctx, s.DB, req.Body.TenantId.String(), req.Body.Msisdn, "admin")
+	var o messaging.OptOut
+	err := s.audited(ctx, func(tx pgx.Tx) (audit.Entry, error) {
+		var err error
+		o, err = s.Messages.AddOptOut(ctx, tx, req.Body.TenantId.String(), req.Body.Msisdn, "admin")
+		return audit.Entry{Action: "optout.add", EntityType: "optout", EntityID: o.TenantID + "/" + o.MSISDN,
+			After: map[string]any{"tenantId": o.TenantID, "msisdn": o.MSISDN, "source": o.Source}}, err
+	})
 	if err != nil {
 		return nil, mapErr(err, "opt-out")
 	}
@@ -410,7 +451,13 @@ func (s *Server) AddOptout(ctx context.Context, req msgadmingen.AddOptoutRequest
 
 // RemoveOptout implements msgadmingen.StrictServerInterface.
 func (s *Server) RemoveOptout(ctx context.Context, req msgadmingen.RemoveOptoutRequestObject) (msgadmingen.RemoveOptoutResponseObject, error) {
-	if err := s.Messages.RemoveOptOut(ctx, s.DB, req.TenantId.String(), req.Msisdn); err != nil {
+	err := s.audited(ctx, func(tx pgx.Tx) (audit.Entry, error) {
+		n, _ := msisdn.Normalize(req.Msisdn)
+		tenantID := req.TenantId.String()
+		return audit.Entry{Action: "optout.remove", EntityType: "optout", EntityID: tenantID + "/" + n,
+			Before: map[string]any{"tenantId": tenantID, "msisdn": n}}, s.Messages.RemoveOptOut(ctx, tx, tenantID, req.Msisdn)
+	})
+	if err != nil {
 		return nil, mapErr(err, "opt-out")
 	}
 	return msgadmingen.RemoveOptout204Response{}, nil
@@ -444,8 +491,13 @@ func (s *Server) CreateContentRule(ctx context.Context, req msgadmingen.CreateCo
 		return nil, httpx.BadRequest(httpx.CodeInvalidJSON, "Invalid JSON body")
 	}
 	enabled := b.Enabled == nil || *b.Enabled
-	r, err := s.Messages.CreateContentRule(ctx, s.DB, messaging.ContentRule{Name: b.Name, Pattern: b.Pattern,
-		Match: string(b.Match), Action: string(b.Action), Scope: string(b.Scope), Enabled: enabled})
+	var r messaging.ContentRuleRecord
+	err := s.audited(ctx, func(tx pgx.Tx) (audit.Entry, error) {
+		var err error
+		r, err = s.Messages.CreateContentRule(ctx, tx, messaging.ContentRule{Name: b.Name, Pattern: b.Pattern,
+			Match: string(b.Match), Action: string(b.Action), Scope: string(b.Scope), Enabled: enabled})
+		return audit.Entry{Action: "content_rule.create", EntityType: "content_rule", EntityID: r.ID, After: r.ContentRule}, err
+	})
 	if err != nil {
 		return nil, mapErr(err, "content rule")
 	}
@@ -471,7 +523,16 @@ func (s *Server) UpdateContentRule(ctx context.Context, req msgadmingen.UpdateCo
 		v := string(*b.Scope)
 		p.Scope = &v
 	}
-	r, err := s.Messages.UpdateContentRule(ctx, s.DB, req.RuleId.String(), p)
+	var r messaging.ContentRuleRecord
+	err := s.audited(ctx, func(tx pgx.Tx) (audit.Entry, error) {
+		before, err := s.contentRule(ctx, tx, req.RuleId.String())
+		if err != nil {
+			return audit.Entry{}, err
+		}
+		r, err = s.Messages.UpdateContentRule(ctx, tx, req.RuleId.String(), p)
+		return audit.Entry{Action: "content_rule.update", EntityType: "content_rule", EntityID: r.ID,
+			Before: before.ContentRule, After: r.ContentRule}, err
+	})
 	if err != nil {
 		return nil, mapErr(err, "content rule")
 	}
@@ -480,10 +541,32 @@ func (s *Server) UpdateContentRule(ctx context.Context, req msgadmingen.UpdateCo
 
 // DeleteContentRule implements msgadmingen.StrictServerInterface.
 func (s *Server) DeleteContentRule(ctx context.Context, req msgadmingen.DeleteContentRuleRequestObject) (msgadmingen.DeleteContentRuleResponseObject, error) {
-	if err := s.Messages.DeleteContentRule(ctx, s.DB, req.RuleId.String()); err != nil {
+	err := s.audited(ctx, func(tx pgx.Tx) (audit.Entry, error) {
+		before, err := s.contentRule(ctx, tx, req.RuleId.String())
+		if err != nil {
+			return audit.Entry{}, err
+		}
+		return audit.Entry{Action: "content_rule.delete", EntityType: "content_rule", EntityID: before.ID,
+			Before: before.ContentRule}, s.Messages.DeleteContentRule(ctx, tx, req.RuleId.String())
+	})
+	if err != nil {
 		return nil, mapErr(err, "content rule")
 	}
 	return msgadmingen.DeleteContentRule204Response{}, nil
+}
+
+// contentRule loads one rule (messaging.ErrNotFound when absent).
+func (s *Server) contentRule(ctx context.Context, q db.Querier, id string) (messaging.ContentRuleRecord, error) {
+	rs, err := s.Messages.ListContentRuleRecords(ctx, q)
+	if err != nil {
+		return messaging.ContentRuleRecord{}, err
+	}
+	for _, r := range rs {
+		if r.ID == id {
+			return r, nil
+		}
+	}
+	return messaging.ContentRuleRecord{}, messaging.ErrNotFound
 }
 
 // ---- routing
@@ -575,7 +658,12 @@ func (s *Server) CreateRoutingRule(ctx context.Context, req msgadmingen.CreateRo
 	if err := s.checkAccounts(ctx, in.AccountIDs); err != nil {
 		return nil, err
 	}
-	r, err := s.Rules.Create(ctx, s.DB, in, s.Clock.Now())
+	var r routing.Rule
+	err := s.audited(ctx, func(tx pgx.Tx) (audit.Entry, error) {
+		var err error
+		r, err = s.Rules.Create(ctx, tx, in, s.now())
+		return audit.Entry{Action: "routing_rule.create", EntityType: "routing_rule", EntityID: r.ID, After: r}, err
+	})
 	if err != nil {
 		return nil, mapErr(err, "routing rule")
 	}
@@ -628,7 +716,15 @@ func (s *Server) UpdateRoutingRule(ctx context.Context, req msgadmingen.UpdateRo
 			p.Operator = &op
 		}
 	}
-	r, err := s.Rules.Update(ctx, s.DB, req.RuleId.String(), p, s.Clock.Now())
+	var r routing.Rule
+	err := s.audited(ctx, func(tx pgx.Tx) (audit.Entry, error) {
+		before, err := s.Rules.Get(ctx, tx, req.RuleId.String())
+		if err != nil {
+			return audit.Entry{}, err
+		}
+		r, err = s.Rules.Update(ctx, tx, req.RuleId.String(), p, s.now())
+		return audit.Entry{Action: "routing_rule.update", EntityType: "routing_rule", EntityID: r.ID, Before: before, After: r}, err
+	})
 	if err != nil {
 		return nil, mapErr(err, "routing rule")
 	}
@@ -637,7 +733,15 @@ func (s *Server) UpdateRoutingRule(ctx context.Context, req msgadmingen.UpdateRo
 
 // DeleteRoutingRule implements msgadmingen.StrictServerInterface.
 func (s *Server) DeleteRoutingRule(ctx context.Context, req msgadmingen.DeleteRoutingRuleRequestObject) (msgadmingen.DeleteRoutingRuleResponseObject, error) {
-	if err := s.Rules.Delete(ctx, s.DB, req.RuleId.String()); err != nil {
+	err := s.audited(ctx, func(tx pgx.Tx) (audit.Entry, error) {
+		before, err := s.Rules.Get(ctx, tx, req.RuleId.String())
+		if err != nil {
+			return audit.Entry{}, err
+		}
+		return audit.Entry{Action: "routing_rule.delete", EntityType: "routing_rule", EntityID: before.ID, Before: before},
+			s.Rules.Delete(ctx, tx, req.RuleId.String())
+	})
+	if err != nil {
 		return nil, mapErr(err, "routing rule")
 	}
 	return msgadmingen.DeleteRoutingRule204Response{}, nil
@@ -667,7 +771,11 @@ func (s *Server) ResetCircuit(ctx context.Context, req msgadmingen.ResetCircuitR
 		return nil, unprocessable(messaging.CodeValidation, "Unknown scope")
 	}
 	k := routing.Key{AccountID: b.AccountId.String(), Scope: providers.ErrorScope(b.Scope), Subject: b.Subject}
-	if err := s.Circuits.Reset(ctx, s.DB, k); err != nil {
+	err := s.audited(ctx, func(tx pgx.Tx) (audit.Entry, error) {
+		return audit.Entry{Action: "circuit.reset", EntityType: "provider_account", EntityID: k.AccountID,
+			After: map[string]any{"scope": k.Scope, "subject": k.Subject, "state": routing.StateClosed}}, s.Circuits.Reset(ctx, tx, k)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return msgadmingen.ResetCircuit204Response{}, nil

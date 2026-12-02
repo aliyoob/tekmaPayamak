@@ -142,8 +142,10 @@ func TestReconciler(t *testing.T) {
 		t.Fatal(err)
 	}
 	q, ad := &fakeQueues{}, &fakeAdapters{}
+	var rerouted []string
 	worker := &messaging.Reconciler{Accounts: h.core.Accounts, DB: h.pool, Queues: q, Adapters: ad,
-		Placement: h.reg.Placement, Log: slog.New(slog.DiscardHandler)}
+		Placement: h.reg.Placement, Log: slog.New(slog.DiscardHandler),
+		Reroute: func(_ context.Context, id string) error { rerouted = append(rerouted, id); return nil }}
 	if err := worker.Once(h.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -161,6 +163,9 @@ func TestReconciler(t *testing.T) {
 	}
 	if !slices.Equal(q.removed, []string{jobs.SubmitQueue(h.acc2.ID)}) || !slices.Equal(ad.invalidated, []string{h.acc2.ID}) {
 		t.Fatalf("removed %v invalidated %v", q.removed, ad.invalidated)
+	}
+	if !slices.Equal(rerouted, []string{h.acc2.ID}) {
+		t.Fatalf("rerouted %v: a disabled account's waiting messages must be rerouted at once", rerouted)
 	}
 
 	gq, gad := &fakeQueues{}, &fakeAdapters{}

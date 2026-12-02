@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"log/slog"
+	"net/netip"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,8 +26,11 @@ type Server struct {
 	pool          *pgxpool.Pool
 	clock         clock.Clock
 	secureCookies bool
-	spec          *specRouter
-	mounts        []app.AdminMount
+	// trustedProxies: X-Forwarded-For is believed only from these peers
+	// (config ADMIN_TRUSTED_PROXIES).
+	trustedProxies []netip.Prefix
+	spec           *specRouter
+	mounts         []app.AdminMount
 
 	iam *iam.Service
 
@@ -46,13 +50,14 @@ func NewServer(a *app.App) (*Server, error) {
 		clk = clock.System{}
 	}
 	s := &Server{
-		log:           a.Log,
-		pool:          a.DB,
-		clock:         clk,
-		secureCookies: a.Cfg.IsProdLike(),
-		spec:          spec,
-		mounts:        a.AdminMounts(),
-		iam:           iam.NewService(a.DB, a.Box, clk, a.Log, iam.Config{}),
+		log:            a.Log,
+		pool:           a.DB,
+		clock:          clk,
+		secureCookies:  a.Cfg.IsProdLike(),
+		trustedProxies: a.Cfg.AdminTrustedProxies,
+		spec:           spec,
+		mounts:         a.AdminMounts(),
+		iam:            iam.NewService(a.DB, a.Box, clk, a.Log, iam.Config{}),
 	}
 	s.core = newCoreServices(a, clk)
 	return s, nil

@@ -35,6 +35,8 @@ func TestDecideError(t *testing.T) {
 		{"ambiguous non-idempotent", perr(providers.ClassAmbiguous, providers.ScopeAccount), bulk, 1, false, actAmbiguous, "", false},
 		{"ambiguous idempotent retries", perr(providers.ClassAmbiguous, providers.ScopeAccount), bulk, 1, true, actRetry, "", false},
 		{"ambiguous idempotent exhausted", perr(providers.ClassAmbiguous, providers.ScopeAccount), bulk, 3, true, actAmbiguous, "", false},
+		{"ambiguous otp fails over (plan §2)", perr(providers.ClassAmbiguous, providers.ScopeAccount), otp, 1, false, actFailover, "", false},
+		{"ambiguous otp idempotent retries first", perr(providers.ClassAmbiguous, providers.ScopeAccount), otp, 1, true, actRetry, "", false},
 		{"transient bulk retries", perr(providers.ClassTransient, providers.ScopeAccount), bulk, 1, false, actRetry, "", false},
 		{"transient bulk exhausted", perr(providers.ClassTransient, providers.ScopeAccount), bulk, 3, false, actFailover, "", false},
 		{"transient otp fails over at once", perr(providers.ClassTransient, providers.ScopeAccount), otp, 1, false, actFailover, "", false},
@@ -70,6 +72,12 @@ func TestDecideResult(t *testing.T) {
 		Err: perr(providers.ClassAmbiguous, providers.ScopeRecipient)}
 	if d := decideResult(amb, routing.ClassBulk, 1, false); d.act != actAmbiguous {
 		t.Fatalf("ambiguous = %+v", d)
+	}
+	if d := decideResult(amb, routing.ClassOTP, 1, false); d.act != actFailover || !d.ambiguous || d.retryable {
+		t.Fatalf("ambiguous otp = %+v (must fail over, flagged ambiguous, never retried on the same route)", d)
+	}
+	if d := decideError(perr(providers.ClassAmbiguous, providers.ScopeAccount), routing.ClassOTP, 1, false); !d.ambiguous || d.trip || d.transient {
+		t.Fatalf("ambiguous otp error = %+v", d)
 	}
 	if d := decideResult(providers.RecipientResult{Outcome: providers.OutcomePendingDLR}, routing.ClassBulk, 1, false); d.act != actPending {
 		t.Fatalf("pending = %+v", d)

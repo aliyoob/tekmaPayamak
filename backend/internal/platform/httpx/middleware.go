@@ -77,7 +77,7 @@ func Recoverer(log *slog.Logger) func(http.Handler) http.Handler {
 					panic(p)
 				}
 				log.ErrorContext(r.Context(), "panic", "panic", p, "stack", string(debug.Stack()),
-					"request_id", RequestID(r.Context()), "path", r.URL.Path, "headers_sent", rec.wroteHeader)
+					"request_id", RequestID(r.Context()), "path", LogPath(r.URL.Path), "headers_sent", rec.wroteHeader)
 				if rec.wroteHeader {
 					panic(http.ErrAbortHandler)
 				}
@@ -140,7 +140,8 @@ func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter 
 // panicked (status 500 when nothing was sent yet, plus aborted=true). A
 // handler that returns without writing is logged as 200, which is what
 // net/http sends. It never logs bodies or query strings (they may carry
-// phone numbers or secrets).
+// phone numbers or secrets), and phone numbers in the path are masked
+// (LogPath).
 func AccessLog(log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -149,7 +150,7 @@ func AccessLog(log *slog.Logger) func(http.Handler) http.Handler {
 			completed := false
 			defer func() {
 				status := rec.status
-				attrs := []any{"method", r.Method, "path", r.URL.Path}
+				attrs := []any{"method", r.Method, "path", LogPath(r.URL.Path)}
 				switch {
 				case completed && !rec.wroteHeader:
 					status = http.StatusOK

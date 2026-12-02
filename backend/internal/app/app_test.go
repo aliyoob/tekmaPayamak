@@ -99,12 +99,12 @@ func TestQueueDeclarationsBeforeStart(t *testing.T) {
 			want: map[string]int{"dlr": 5},
 		},
 		{
-			name: "EnsureQueue keeps an existing size",
+			name: "EnsureQueue records a new size",
 			run: func(a *App) error {
 				a.AddQueue("dlr", 2)
 				return a.EnsureQueue(ctx, "dlr", 9)
 			},
-			want: map[string]int{"dlr": 2},
+			want: map[string]int{"dlr": 9},
 		},
 		{
 			name: "EnsureQueue records before start",

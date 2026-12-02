@@ -242,6 +242,23 @@ type backgroundTask struct {
 	fn   func(ctx context.Context) error
 }
 
+// logEnvironment logs the effective environment once at startup (every
+// binary builds its App with New), and warns loudly about the development
+// relaxations of dev and test.
+func logEnvironment(ctx context.Context, log *slog.Logger, proc Process, cfg config.Config) {
+	if log == nil {
+		return
+	}
+	attrs := []any{"process", proc, "env", string(cfg.Env),
+		"admin_trusted_proxies", len(cfg.AdminTrustedProxies), "public_trusted_proxies", len(cfg.PublicTrustedProxies)}
+	log.InfoContext(ctx, "starting", attrs...)
+	if !cfg.IsProdLike() {
+		log.WarnContext(ctx, "development environment: fake provider kind registered, private webhook targets allowed, "+
+			"session cookies without Secure, official PishgamRayan endpoint refused; never use it for real traffic",
+			"env", string(cfg.Env))
+	}
+}
+
 // AdminMount attaches routes under the authenticated /admin/v1 router.
 type AdminMount struct {
 	Owner string
@@ -251,6 +268,7 @@ type AdminMount struct {
 // New builds the App for a process and runs every owner's wire function.
 // On error everything already opened is released.
 func New(ctx context.Context, proc Process, cfg config.Config, log *slog.Logger) (*App, error) {
+	logEnvironment(ctx, log, proc, cfg)
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return nil, err
@@ -437,12 +455,17 @@ func (a *App) AddQueue(name string, maxWorkers int) {
 	}
 }
 
-// EnsureQueue makes this process work queue name, at any time. Before
-// StartWorkers (or in a process that never starts workers) it records the
-// queue; once workers run it adds the queue to the live River client
-// (Client.Queues().Add), so jobs for provider accounts created after start
-// are worked without a restart. A queue that is already worked is left
-// unchanged (its size is not updated) and is not an error.
+// EnsureQueue makes this process work queue name with maxWorkers
+// concurrent jobs, at any time. Before StartWorkers (or in a process that
+// never starts workers) it records the queue (and its size); once workers
+// run it adds the queue to the live River client (Client.Queues().Add), so
+// jobs for provider accounts created after start are worked without a
+// restart. A queue already worked with that size is left alone (not an
+// error). A queue worked with another size is resized: River cannot change
+// a running queue's size, so the queue is removed (waiting, bounded by ctx,
+// for its running jobs, like RemoveQueue) and added again with the new
+// size; its waiting jobs stay in the database meanwhile. On error the
+// queue is left unworked and the next call finishes the change.
 //
 // A queue whose RemoveQueue did not finish (its ctx ended while the
 // queue's jobs were still running) is not worked, but River still holds
@@ -476,6 +499,19 @@ func (a *App) EnsureQueue(ctx context.Context, name string, maxWorkers int) erro
 	if done {
 		return nil
 	}
+	a.mu.Lock()
+	prev, resize := a.queues[name]
+	if resize {
+		// Not worked from now on; stale until River confirms the change.
+		delete(a.queues, name)
+		a.stale[name] = struct{}{}
+	}
+	a.mu.Unlock()
+	if resize {
+		if err := w.Queues().Remove(ctx, name); err != nil && !errors.Is(err, &river.QueueNotFoundError{}) {
+			return fmt.Errorf("app: resize queue %s: %w", name, err)
+		}
+	}
 	if err := addRiverQueue(ctx, w, name, cfg); err != nil {
 		return fmt.Errorf("app: add queue %s: %w", name, err)
 	}
@@ -483,16 +519,21 @@ func (a *App) EnsureQueue(ctx context.Context, name string, maxWorkers int) erro
 	delete(a.stale, name)
 	a.queues[name] = cfg
 	a.mu.Unlock()
-	a.Log.InfoContext(ctx, "queue added", "queue", name, "max_workers", cfg.MaxWorkers)
+	if resize {
+		a.Log.InfoContext(ctx, "queue resized", "queue", name, "max_workers", cfg.MaxWorkers, "previous", prev.MaxWorkers)
+	} else {
+		a.Log.InfoContext(ctx, "queue added", "queue", name, "max_workers", cfg.MaxWorkers)
+	}
 	return nil
 }
 
 // ensureLocked reports whether EnsureQueue has nothing (more) to do: the
-// queue is already worked, or no worker client runs, in which case it
-// records the queue. Otherwise it returns the running client. A name is
-// never in both a.queues and a.stale. Callers hold a.mu.
+// queue is already worked with cfg's size, or no worker client runs, in
+// which case it records the queue (and size). Otherwise it returns the
+// running client. A name is never in both a.queues and a.stale. Callers
+// hold a.mu.
 func (a *App) ensureLocked(name string, cfg river.QueueConfig) (*jobs.Client, bool) {
-	if _, ok := a.queues[name]; ok {
+	if cur, ok := a.queues[name]; ok && cur.MaxWorkers == cfg.MaxWorkers {
 		return nil, true
 	}
 	if a.worker == nil {
@@ -719,6 +760,23 @@ func (a *App) stopBackground() {
 		a.mu.Unlock()
 		a.Log.Error("background tasks did not stop in time", "tasks", names, "timeout", backgroundStopTimeout)
 	}
+}
+
+// ShuttingDown reports whether this process began stopping its workers:
+// the context given to StartWorkers ended (SIGTERM in the mains) or Close
+// began. River then lets running jobs finish for WORKER_SOFT_STOP_TIMEOUT
+// before cancelling them, which covers one provider call; a job that makes
+// several sequential calls (messaging's submit worker) checks this before
+// each further call and returns early (river.JobSnooze) instead of
+// starting one the soft stop would cut off. Safe for concurrent use.
+func (a *App) ShuttingDown() bool {
+	if a.stopping.Err() != nil {
+		return true
+	}
+	a.mu.Lock()
+	bg := a.bgCtx
+	a.mu.Unlock()
+	return bg != nil && bg.Err() != nil
 }
 
 // StartWorkers builds a River worker client for the registered workers,

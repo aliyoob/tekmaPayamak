@@ -16,8 +16,9 @@ var ErrNoAccountSource = errors.New("smpp: provider account store not wired")
 
 // DefaultSubmitWorkers is the River MaxWorkers of an SMPP account's submit
 // queue when the account sets no MaxConcurrency: enough concurrent Submit
-// calls to keep the binds' windows full.
-const DefaultSubmitWorkers = 4
+// calls to keep the binds' windows full (jobs.SubmitWorkers sizes every
+// submit queue).
+const DefaultSubmitWorkers = jobs.DefaultSubmitWorkers
 
 // BinderAccount is an active SMPP account as the binder needs it.
 type BinderAccount struct {
@@ -92,10 +93,9 @@ func (rt *Runtime) reconcile(ctx context.Context, h BinderHost, accs []BinderAcc
 		if _, err := h.Get(acc); err != nil {
 			rt.log.Warn("smpp binder: building adapter", "account", acc.ID, "err", err)
 		}
-		workers := ba.Workers
-		if workers <= 0 {
-			workers = DefaultSubmitWorkers
-		}
+		// Same sizing as messaging's reconciler (which also ensures this
+		// queue in the gateway): a changed maxConcurrency resizes it.
+		workers := jobs.SubmitWorkers(ba.Workers)
 		qctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		if err := h.EnsureQueue(qctx, jobs.SubmitQueue(acc.ID), workers); err != nil && ctx.Err() == nil {
 			rt.log.Warn("smpp binder: ensuring submit queue", "account", acc.ID, "err", err)

@@ -140,6 +140,16 @@ func (s *Service) submit(ctx context.Context, job *river.Job[SubmitArgs]) error 
 // is unusable in this process).
 func (s *Service) failBeforeSubmit(ctx context.Context, job *river.Job[SubmitArgs], complete bool, req *Request, msgs []*Message, accID string, pe *providers.Error, trip bool) error {
 	s.Log.WarnContext(ctx, "account unusable; failing over", "account", accID, "code", pe.Code, "messages", len(msgs))
+	var kind providers.SubmitKind
+	if trip && s.Circuits != nil && pe.EffectiveScope() == providers.ScopeCapability {
+		// The breaker key must name the shape this account would have been
+		// sent (template or rendered text), as routing.Planner checks it.
+		k, _, err := s.shape(ctx, req, accID)
+		if err != nil {
+			return err
+		}
+		kind = k
+	}
 	return db.WithTx(context.WithoutCancel(ctx), s.DB, func(tx pgx.Tx) error {
 		u := s.newUOW(tx)
 		locked, err := lockMessages(ctx, tx, idsOf(msgs))
@@ -153,7 +163,7 @@ func (s *Service) failBeforeSubmit(ctx context.Context, job *river.Job[SubmitArg
 			}
 		}
 		if trip && s.Circuits != nil {
-			if k, ok := routing.KeyFor(pe.EffectiveScope(), accID, req.LineNumber, req.TemplateID, submitKindOf(req.Kind, false)); ok {
+			if k, ok := routing.KeyFor(pe.EffectiveScope(), accID, req.LineNumber, req.TemplateID, kind); ok {
 				cooldown := routing.CooldownRoutePermanent
 				if pe.Class == providers.ClassAccountBlocked {
 					cooldown = routing.CooldownAccountBlocked
@@ -163,13 +173,17 @@ func (s *Service) failBeforeSubmit(ctx context.Context, job *river.Job[SubmitArg
 				}
 			}
 		}
-		jobs, err := s.failover(ctx, u, req, todo, decision{act: actFailover, err: pe})
+		jobs, _, err := s.failover(ctx, u, req, todo, decision{act: actFailover, err: pe})
 		if err != nil {
 			return err
 		}
 		return s.finishTx(ctx, tx, u, jobs, job, complete)
 	})
 }
+
+// shutdownSnooze is how long a submit job that stopped early for a
+// shutdown waits before River offers it again (to the restarted process).
+const shutdownSnooze = 5 * time.Second
 
 // submitRequest chunks one request's messages, claims and submits each
 // chunk, and applies the results.
@@ -187,6 +201,19 @@ func (s *Service) submitRequest(ctx context.Context, job *river.Job[SubmitArgs],
 		}
 	}
 	for i, call := range calls {
+		// River lets running jobs finish for WORKER_SOFT_STOP_TIMEOUT only,
+		// which covers one provider call, not a job's remaining chunks:
+		// once shutdown began, leave the unclaimed messages ready and let
+		// the job run again in the restarted process (the messages already
+		// submitted are skipped by loadReady then).
+		if s.shuttingDown() {
+			s.Log.InfoContext(ctx, "shutting down; submit job snoozed before its next chunk",
+				"account", rt.rec.ID, "request", req.ID, "chunks_left", len(calls)-i)
+			return river.JobSnooze(shutdownSnooze)
+		}
+		if err := s.qps.wait(ctx, rt.rec); err != nil {
+			return err
+		}
 		claimed, err := s.claim(ctx, req, call, rt.rec.ID)
 		if err != nil {
 			return err
@@ -247,14 +274,29 @@ func (s *Service) claim(ctx context.Context, req *Request, call []*Message, accI
 		if err != nil {
 			return err
 		}
+		// The tenant may have been suspended or closed since intake (a
+		// scheduled, deferred, paced, retried or re-sent message): its
+		// traffic must not reach a provider or be charged.
+		canSend, err := u.canSend(ctx, req.TenantID)
+		if err != nil {
+			return err
+		}
 		window, err := s.windowFor(ctx, tx, req)
 		if err != nil {
 			return err
 		}
 		var deferred []string
 		var deferAt time.Time
+		inactive := 0
 		for _, m := range locked {
 			if m.AccountID != accID || !isReady(m.Status) || notYet(m, u.now) {
+				continue
+			}
+			if !canSend {
+				if err := u.finish(ctx, m, providers.StatusFailed, "submit", errTenantInactive()); err != nil {
+					return err
+				}
+				inactive++
 				continue
 			}
 			if window != nil && !window.open {
@@ -279,6 +321,10 @@ func (s *Service) claim(ctx context.Context, req *Request, call []*Message, accI
 			}
 			claimed = append(claimed, m)
 		}
+		if inactive > 0 {
+			s.Log.WarnContext(ctx, "tenant may not send; queued messages failed", "tenant", req.TenantID,
+				"request", req.ID, "messages", inactive)
+		}
 		var params []river.InsertManyParams
 		for _, ch := range chunkIDs(deferred, JobBatchSize) {
 			params = append(params, submitJob(accID, ch, req.Class, &deferAt))
@@ -286,6 +332,16 @@ func (s *Service) claim(ctx context.Context, req *Request, call []*Message, accI
 		return s.finishTx(ctx, tx, u, params, nil, false)
 	})
 	return claimed, err
+}
+
+// CodeTenantInactiveMsg is the error code of messages failed before submit
+// because their tenant may no longer send (suspended, closed, KYC no
+// longer verified).
+const CodeTenantInactiveMsg = "messaging.tenant_inactive"
+
+func errTenantInactive() *providers.Error {
+	return &providers.Error{Class: providers.ClassPermanent, Scope: providers.ScopeRequest, Code: CodeTenantInactiveMsg,
+		Message: "tenant may not send (suspended, closed or KYC not verified)"}
 }
 
 // ClaimSkew tolerates clock skew between the database (which makes River
@@ -493,6 +549,13 @@ func (s *Service) applySubmit(ctx context.Context, job *river.Job[SubmitArgs], c
 				retryAt[at] = append(retryAt[at], m.ID)
 			case actFailover:
 				m.ErrorCode, m.ErrorMessage = d.err.Code, d.err.Message
+				if d.ambiguous {
+					// Kept for the timeline (and for the DLR poll if no other
+					// route is left and the message stays AMBIGUOUS here).
+					m.BatchRef, m.ProviderRef = res.BatchRef, rr.ProviderRef
+					s.Log.WarnContext(ctx, "OTP submit AMBIGUOUS; failing over to another route", "message", m.ID,
+						"account", rt.rec.ID, "code", d.err.Code)
+				}
 				failovers = append(failovers, m)
 			}
 		}
@@ -515,11 +578,18 @@ func (s *Service) applySubmit(ctx context.Context, job *river.Job[SubmitArgs], c
 		}
 		for _, e := range groupOrder {
 			ms := groups[e]
-			jobs, err := s.failover(ctx, u, req, ms, decisions[ms[0].ID])
+			jobs, stayed, err := s.failover(ctx, u, req, ms, decisions[ms[0].ID])
 			if err != nil {
 				return err
 			}
 			params = append(params, jobs...)
+			for _, m := range stayed {
+				s.Log.WarnContext(ctx, "message AMBIGUOUS; no other route; needs operator review", "message", m.ID,
+					"account", rt.rec.ID, "code", m.ErrorCode)
+				if m.BatchRef != "" || m.ProviderRef != "" {
+					dlrItems = append(dlrItems, s.dlrItem(m, rt, u.now))
+				}
+			}
 		}
 		if s.Circuits != nil {
 			for k, d := range trips {
@@ -599,30 +669,33 @@ func (s *Service) deferUntil(ctx context.Context, q db.Querier, req *Request, de
 }
 
 // failover moves msgs (locked in u.tx; SUBMITTING or ready) to their next
-// candidate account, queued at once. When none is left, a retryable failure
-// stays on the same account (bounded by MaxSameRouteAttempts); otherwise the
-// message finalizes with the error's final status (FAILED before submit).
-func (s *Service) failover(ctx context.Context, u *uow, req *Request, msgs []*Message, d decision) ([]river.InsertManyParams, error) {
+// candidate account, queued at once (a message scheduled for later keeps
+// its time). When none is left, a retryable failure stays on the same
+// account (bounded by MaxSameRouteAttempts); a submit that may have gone
+// out (d.ambiguous) becomes AMBIGUOUS on its account and is returned in
+// stayed; otherwise the message finalizes with the error's final status
+// (FAILED before submit).
+func (s *Service) failover(ctx context.Context, u *uow, req *Request, msgs []*Message, d decision) (params []river.InsertManyParams, stayed []*Message, err error) {
 	if len(msgs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	pe := d.err
 	line, err := s.Lines.ByNumber(ctx, u.tx, req.LineNumber)
 	if err != nil && !errors.Is(err, lines.ErrNotFound) {
-		return nil, fmt.Errorf("messaging: load line: %w", err)
+		return nil, nil, fmt.Errorf("messaging: load line: %w", err)
 	}
 	type planKey struct {
 		op    msisdn.Operator
 		tried string
 	}
 	plans := map[planKey][]routing.Candidate{}
-	byAcc := map[string][]string{}
-	var accOrder []string
-	type retryKey struct {
+	type jobKey struct {
 		acc string
-		at  time.Time
+		at  time.Time // zero = now
 	}
-	sameRoute := map[retryKey][]string{}
+	next := map[jobKey][]string{}
+	var nextOrder []jobKey
+	sameRoute := map[jobKey][]string{}
 	for _, m := range msgs {
 		tried := slices.Clone(m.TriedAccounts)
 		if m.AccountID != "" && !slices.Contains(tried, m.AccountID) {
@@ -637,37 +710,59 @@ func (s *Service) failover(ctx context.Context, u *uow, req *Request, msgs []*Me
 					Operator: m.Operator, Line: line, TemplateID: req.TemplateID, AllowRendered: req.Kind == KindOTP,
 					Kind: submitKindOf(req.Kind, req.TemplateID != ""), Exclude: tried})
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				plans[k] = cands
 			}
 		}
 		switch {
 		case len(cands) > 0:
-			next := cands[0].AccountID
+			to := cands[0].AccountID
 			prev := m.AccountID
-			m.TriedAccounts, m.AccountID, m.Attempts = tried, next, 0
-			m.NotBefore = nil
-			detail := "failover " + prev + " → " + next
+			detail := "failover " + prev + " → " + to
+			if d.ambiguous {
+				// The attempt on prev may have gone out: keep its refs in the
+				// timeline for reconciliation; the message's refs are the new
+				// account's from now on.
+				detail += " after an AMBIGUOUS submit" + refsDetail(m.BatchRef, m.ProviderRef)
+				m.BatchRef, m.ProviderRef = "", ""
+			}
+			m.TriedAccounts, m.AccountID, m.Attempts = tried, to, 0
+			k := jobKey{acc: to}
+			if notYet(m, u.now) {
+				k.at = *m.NotBefore // scheduled or deferred: keep its time
+			} else {
+				m.NotBefore = nil
+			}
 			if m.Status == providers.StatusQueued {
 				u.note(m, "failover", detail)
 			} else if err := u.move(ctx, m, providers.StatusQueued, "failover", pe.Code, detail); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if err := saveMessage(ctx, u.tx, m, u.now); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			if _, ok := byAcc[next]; !ok {
-				accOrder = append(accOrder, next)
+			if _, ok := next[k]; !ok {
+				nextOrder = append(nextOrder, k)
 			}
-			byAcc[next] = append(byAcc[next], m.ID)
+			next[k] = append(next[k], m.ID)
 		case d.retryable && m.Attempts < MaxSameRouteAttempts:
 			at := u.now.Add(d.delay)
 			if err := u.requeue(ctx, m, at, pe); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			k := retryKey{m.AccountID, at}
+			k := jobKey{m.AccountID, at}
 			sameRoute[k] = append(sameRoute[k], m.ID)
+		case d.ambiguous && m.Status == providers.StatusSubmitting:
+			m.TriedAccounts = tried
+			m.ErrorCode, m.ErrorMessage = pe.Code, pe.Message
+			if err := u.move(ctx, m, providers.StatusAmbiguous, "submit", pe.Code, "no other route left"); err != nil {
+				return nil, nil, err
+			}
+			if err := saveMessage(ctx, u.tx, m, u.now); err != nil {
+				return nil, nil, err
+			}
+			stayed = append(stayed, m)
 		default:
 			m.TriedAccounts = tried
 			final := pe.FinalStatus()
@@ -678,14 +773,18 @@ func (s *Service) failover(ctx context.Context, u *uow, req *Request, msgs []*Me
 				final = providers.StatusFailed // never submitted
 			}
 			if err := u.finish(ctx, m, final, "failover", pe); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 	}
-	var params []river.InsertManyParams
-	for _, acc := range accOrder {
-		for _, ch := range chunkIDs(byAcc[acc], JobBatchSize) {
-			params = append(params, submitJob(acc, ch, req.Class, nil))
+	for _, k := range nextOrder {
+		var at *time.Time
+		if !k.at.IsZero() {
+			t := k.at
+			at = &t
+		}
+		for _, ch := range chunkIDs(next[k], JobBatchSize) {
+			params = append(params, submitJob(k.acc, ch, req.Class, at))
 		}
 	}
 	for k, ids := range sameRoute {
@@ -694,7 +793,22 @@ func (s *Service) failover(ctx context.Context, u *uow, req *Request, msgs []*Me
 			params = append(params, submitJob(k.acc, ch, req.Class, &t))
 		}
 	}
-	return params, nil
+	return params, stayed, nil
+}
+
+// refsDetail formats provider refs for a timeline entry ("" when none).
+func refsDetail(batch, ref string) string {
+	var parts []string
+	if batch != "" {
+		parts = append(parts, "batch "+batch)
+	}
+	if ref != "" {
+		parts = append(parts, "ref "+ref)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
 }
 
 // finishTx flushes u, inserts follow-up jobs and (optionally) completes the

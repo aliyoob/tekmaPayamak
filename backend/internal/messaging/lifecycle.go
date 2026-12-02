@@ -131,6 +131,19 @@ func (u *uow) tenant(ctx context.Context, id string) (tenant.Tenant, error) {
 	return t, nil
 }
 
+// canSend reports whether tenant id may send now (Tenant.CanSend; a
+// tenant that no longer exists may not).
+func (u *uow) canSend(ctx context.Context, id string) (bool, error) {
+	t, err := u.tenant(ctx, id)
+	if errors.Is(err, tenant.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return t.CanSend(), nil
+}
+
 // settle applies the billing effect of m's current status (plan §8):
 //
 //   - SUBMITTED (unless pendingDLR), QUEUED_AT_PROVIDER, SENT_TO_OPERATOR,

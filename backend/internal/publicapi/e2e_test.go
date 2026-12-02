@@ -268,6 +268,52 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("sandbox moved money: %v → %v", bal, bal2)
 	}
 
+	// Each key sees only its own mode's traffic: a sandbox key handed to
+	// dev/CI code can neither read nor cancel live traffic.
+	if resp, p := sb.do(http.MethodGet, "/v1/messages/"+msgID, nil, nil); resp.StatusCode != 404 || p["code"] != "not_found" {
+		t.Fatalf("sandbox key reads a live message = %d %v", resp.StatusCode, p)
+	}
+	if resp, _ := c.do(http.MethodGet, "/v1/messages/"+sbID, nil, nil); resp.StatusCode != 404 {
+		t.Fatalf("live key reads a sandbox message = %d", resp.StatusCode)
+	}
+	if resp, _ := sb.do(http.MethodGet, "/v1/message-requests/"+out2["requestId"].(string), nil, nil); resp.StatusCode != 404 {
+		t.Fatalf("sandbox key reads a live request = %d", resp.StatusCode)
+	}
+	_, sbList := sb.do(http.MethodGet, "/v1/messages", nil, nil)
+	if items := sbList["items"].([]any); len(items) != 1 || items[0].(map[string]any)["id"] != sbID {
+		t.Fatalf("sandbox key lists = %v", sbList)
+	}
+	_, liveList := c.do(http.MethodGet, "/v1/messages?limit=100", nil, nil)
+	for _, it := range liveList["items"].([]any) {
+		if it.(map[string]any)["sandbox"] == true {
+			t.Fatalf("live key lists a sandbox message: %v", it)
+		}
+	}
+	if resp, p := sb.do(http.MethodGet, "/v1/inbound", nil, nil); resp.StatusCode != 200 || len(p["items"].([]any)) != 0 {
+		t.Fatalf("sandbox inbound = %d %v", resp.StatusCode, p)
+	}
+	later := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	resp, sched := c.do(http.MethodPost, "/v1/sms", map[string]any{"recipients": []string{"09124444444"}, "body": "بعدا",
+		"sendAt": later}, nil)
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("scheduled send = %d %v", resp.StatusCode, sched)
+	}
+	schedID := sched["requestId"].(string)
+	if resp, _ := sb.do(http.MethodDelete, "/v1/message-requests/"+schedID, nil, nil); resp.StatusCode != 404 {
+		t.Fatalf("sandbox key cancels a live campaign = %d", resp.StatusCode)
+	}
+	if resp, p := c.do(http.MethodDelete, "/v1/message-requests/"+schedID, nil, nil); resp.StatusCode != 200 || p["canceled"] != float64(1) {
+		t.Fatalf("live cancel = %d %v", resp.StatusCode, p)
+	}
+	var actorType, actorID string
+	if err := a.DB.QueryRow(ctx, `SELECT actor_type, actor_id FROM audit_logs WHERE action = 'message_request.cancel' AND entity_id = $1`,
+		schedID).Scan(&actorType, &actorID); err != nil {
+		t.Fatalf("cancel audit: %v", err)
+	}
+	if actorType != "api_key" || actorID == "" {
+		t.Fatalf("cancel audited as %s %q, want the API key", actorType, actorID)
+	}
+
 	// Errors.
 	if resp, p := c.do(http.MethodPost, "/v1/voice/tts", map[string]any{"recipients": []string{"09121111111"}, "text": "x"}, nil); resp.StatusCode != 501 || p["code"] != "not_implemented" {
 		t.Fatalf("voice = %d %v", resp.StatusCode, p)

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
+	"tekmapayamak/internal/audit"
 	"tekmapayamak/internal/platform/db"
 	"tekmapayamak/internal/platform/ids"
 )
@@ -183,13 +184,27 @@ func (s *Service) CreateEndpoint(ctx context.Context, in EndpointInput) (Endpoin
 	now := s.now()
 	ep := Endpoint{ID: id, TenantID: in.TenantID, URL: in.URL, Events: events, Description: in.Description,
 		Enabled: in.Enabled, CreatedAt: now, UpdatedAt: now}
-	if _, err := s.DB.Exec(ctx, `
-		INSERT INTO webhook_endpoints (id, tenant_id, url, secret_enc, events, description, enabled, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8, $8)`,
-		ep.ID, ep.TenantID, ep.URL, enc, ep.Events, ep.Description, ep.Enabled, now); err != nil {
+	err = db.WithTx(ctx, s.DB, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO webhook_endpoints (id, tenant_id, url, secret_enc, events, description, enabled, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), $7, $8, $8)`,
+			ep.ID, ep.TenantID, ep.URL, enc, ep.Events, ep.Description, ep.Enabled, now); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, now, audit.Entry{Action: "webhook_endpoint.create", EntityType: "webhook_endpoint",
+			EntityID: ep.ID, After: endpointAudit(ep)})
+	})
+	if err != nil {
 		return Endpoint{}, "", fmt.Errorf("webhooks: create endpoint: %w", err)
 	}
 	return ep, secret, nil
+}
+
+// endpointAudit is the audit view of an endpoint (the secret is never
+// part of it).
+func endpointAudit(ep Endpoint) map[string]any {
+	return map[string]any{"tenantId": ep.TenantID, "url": ep.URL, "events": ep.Events,
+		"description": ep.Description, "enabled": ep.Enabled}
 }
 
 const endpointCols = `id, tenant_id, url, events, COALESCE(description, ''), enabled, created_at, updated_at`
@@ -275,6 +290,7 @@ func (s *Service) UpdateEndpoint(ctx context.Context, id string, p EndpointPatch
 		if err != nil {
 			return err
 		}
+		before := endpointAudit(ep)
 		if p.URL != nil {
 			if err := validateURL(*p.URL, s.AllowPrivate); err != nil {
 				return err
@@ -304,7 +320,8 @@ func (s *Service) UpdateEndpoint(ctx context.Context, id string, p EndpointPatch
 			return err
 		}
 		out = ep
-		return nil
+		return audit.Record(ctx, tx, ep.UpdatedAt, audit.Entry{Action: "webhook_endpoint.update", EntityType: "webhook_endpoint",
+			EntityID: ep.ID, Before: before, After: endpointAudit(ep)})
 	})
 	if err != nil {
 		if isValidation(err) {
@@ -321,12 +338,19 @@ func (s *Service) DeleteEndpoint(ctx context.Context, id string) error {
 	if _, err := ids.Parse(id); err != nil {
 		return ErrNotFound
 	}
-	tag, err := s.DB.Exec(ctx, `DELETE FROM webhook_endpoints WHERE id = $1`, id)
+	err := db.WithTx(ctx, s.DB, func(tx pgx.Tx) error {
+		ep, err := scanEndpoint(tx.QueryRow(ctx, `DELETE FROM webhook_endpoints WHERE id = $1 RETURNING `+endpointCols, id))
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, s.now(), audit.Entry{Action: "webhook_endpoint.delete", EntityType: "webhook_endpoint",
+			EntityID: ep.ID, Before: endpointAudit(ep)})
+	})
+	if errors.Is(err, ErrNotFound) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("webhooks: delete endpoint: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
 	}
 	return nil
 }
@@ -346,12 +370,21 @@ func (s *Service) RotateSecret(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("webhooks: encrypt secret: %w", err)
 	}
-	tag, err := s.DB.Exec(ctx, `UPDATE webhook_endpoints SET secret_enc = $2, updated_at = $3 WHERE id = $1`, id, enc, s.now())
+	now := s.now()
+	err = db.WithTx(ctx, s.DB, func(tx pgx.Tx) error {
+		ep, err := scanEndpoint(tx.QueryRow(ctx, `UPDATE webhook_endpoints SET secret_enc = $2, updated_at = $3 WHERE id = $1
+			RETURNING `+endpointCols, id, enc, now))
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, now, audit.Entry{Action: "webhook_endpoint.rotate_secret", EntityType: "webhook_endpoint",
+			EntityID: id, After: map[string]any{"tenantId": ep.TenantID, "url": ep.URL, "rotated": true}})
+	})
+	if errors.Is(err, ErrNotFound) {
+		return "", err
+	}
 	if err != nil {
 		return "", fmt.Errorf("webhooks: rotate secret: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return "", ErrNotFound
 	}
 	return secret, nil
 }
@@ -492,7 +525,9 @@ func (s *Service) Replay(ctx context.Context, deliveryID string) (Delivery, erro
 			return err
 		}
 		out = d
-		return nil
+		return audit.Record(ctx, tx, now, audit.Entry{Action: "webhook_delivery.replay", EntityType: "webhook_delivery",
+			EntityID: d.ID, After: map[string]any{"replayOf": orig.ID, "endpointId": d.EndpointID, "tenantId": d.TenantID,
+				"eventId": d.EventID, "eventType": d.EventType}})
 	})
 	if err != nil {
 		if errors.Is(err, ErrNotFound) || errors.Is(err, ErrEndpointDisabled) {

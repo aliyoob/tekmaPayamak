@@ -83,6 +83,26 @@ const DefaultSoftStopTimeout = 45 * time.Second
 // which holds the binds. Insert with the Priority* constants above.
 func SubmitQueue(providerAccountID string) string { return "submit_" + providerAccountID }
 
+// DefaultSubmitWorkers is the submit queue size (River MaxWorkers) of a
+// provider account without maxConcurrency; MaxSubmitWorkers caps it.
+const (
+	DefaultSubmitWorkers = 4
+	MaxSubmitWorkers     = 100
+)
+
+// SubmitWorkers is the size of a provider account's submit queue for its
+// maxConcurrency (provideraccounts.Record.MaxConcurrency; 0 = default):
+// the number of submit jobs, so of concurrent provider calls, this process
+// runs for the account. Every loop that declares submit queues (messaging's
+// reconciler, the SMPP binder) must size them with it, so they never
+// disagree about a queue's size.
+func SubmitWorkers(maxConcurrency int) int {
+	if maxConcurrency <= 0 {
+		return DefaultSubmitWorkers
+	}
+	return min(maxConcurrency, MaxSubmitWorkers)
+}
+
 // queueNameRE mirrors River's queue name rule (river client.go nameRegex).
 var queueNameRE = regexp.MustCompile(`^(?:[a-z0-9])+(?:[_|\-]?[a-z0-9]+)*$`)
 

@@ -10,7 +10,11 @@ import (
 	"tekmapayamak/internal/providers"
 )
 
-// checkTimeout bounds one admin check (all probes together).
+// checkTimeout bounds one admin check (all probes together). It must stay
+// below the Admin API's WriteTimeout (60s, platform/serve) and that below
+// the admin panel's proxy timeout (ADMIN_API_TIMEOUT_MS, 70s by default,
+// admin/src/server/admin-proxy.ts), so a slow provider's structured
+// CheckReport (timeout code, egress IP) always reaches the operator.
 const checkTimeout = 45 * time.Second
 
 // CheckReport is the outcome of Check (core.yaml ProviderCheck).

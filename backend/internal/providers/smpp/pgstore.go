@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"tekmapayamak/internal/audit"
 	"tekmapayamak/internal/platform/db"
 	"tekmapayamak/internal/providers"
 )
@@ -325,13 +326,19 @@ func (s *PGStore) ListBindStatus(ctx context.Context, accountID string) ([]BindS
 	return out, rows.Err()
 }
 
-// RequestRebind implements Store.
+// RequestRebind implements Store. The request and its audit log entry
+// (actor from ctx, audit.WithActor) commit together.
 func (s *PGStore) RequestRebind(ctx context.Context, r RebindRequest) error {
-	_, err := s.pool.Exec(ctx,
-		`INSERT INTO smpp_rebind_requests (account_id, requested_at, requested_by) VALUES ($1, $2, $3)
-		 ON CONFLICT (account_id) DO UPDATE SET requested_at = EXCLUDED.requested_at, requested_by = EXCLUDED.requested_by`,
-		r.AccountID, r.RequestedAt, r.RequestedBy)
-	return err
+	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO smpp_rebind_requests (account_id, requested_at, requested_by) VALUES ($1, $2, $3)
+			 ON CONFLICT (account_id) DO UPDATE SET requested_at = EXCLUDED.requested_at, requested_by = EXCLUDED.requested_by`,
+			r.AccountID, r.RequestedAt, r.RequestedBy); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, r.RequestedAt, audit.Entry{Action: "smpp.rebind_request", EntityType: "provider_account",
+			EntityID: r.AccountID, After: map[string]any{"requestedAt": r.RequestedAt}})
+	})
 }
 
 // PendingRebinds implements Store.

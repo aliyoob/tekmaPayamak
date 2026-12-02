@@ -197,7 +197,7 @@ func (h *harness) drain() {
 	for range 100 {
 		rows, err := h.pool.Query(h.ctx, `SELECT id, kind, args FROM river_job
 			WHERE state IN ('available', 'scheduled', 'retryable') AND kind = ANY($1) AND scheduled_at <= $2
-			ORDER BY priority, scheduled_at, id`, []string{"messaging.submit", "messaging.sandbox", "dlr.push"}, h.clk.Now().Add(time.Second))
+			ORDER BY priority, scheduled_at, id`, []string{"messaging.submit", "messaging.sandbox", "messaging.reroute", "dlr.push"}, h.clk.Now().Add(time.Second))
 		if err != nil {
 			h.t.Fatal(err)
 		}
@@ -230,6 +230,10 @@ func (h *harness) drain() {
 				var a messaging.SandboxArgs
 				_ = json.Unmarshal(j.args, &a)
 				werr = (&messaging.SandboxWorker{S: h.msg}).Work(h.ctx, &river.Job[messaging.SandboxArgs]{JobRow: row, Args: a})
+			case "messaging.reroute":
+				var a messaging.RerouteArgs
+				_ = json.Unmarshal(j.args, &a)
+				werr = (&messaging.RerouteWorker{S: h.msg}).Work(h.ctx, &river.Job[messaging.RerouteArgs]{JobRow: row, Args: a})
 			case "dlr.push":
 				werr = h.runPush(j.args, row)
 			}

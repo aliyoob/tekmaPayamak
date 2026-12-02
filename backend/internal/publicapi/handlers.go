@@ -222,6 +222,9 @@ func (s *server) GetMessage(ctx context.Context, req publicgen.GetMessageRequest
 		return nil, err
 	}
 	m, err := s.svc.Messages.GetMessage(ctx, p.TenantID, req.MessageId.String())
+	if err == nil && m.Live != p.Live {
+		err = messaging.ErrNotFound // a key sees only the traffic of its own mode
+	}
 	if err != nil {
 		return nil, mapErr(err, "message")
 	}
@@ -235,7 +238,7 @@ func (s *server) ListMessages(ctx context.Context, req publicgen.ListMessagesReq
 		return nil, err
 	}
 	q := req.Params
-	f := messaging.MessageFilter{TenantID: p.TenantID, Recipient: str(q.Recipient), From: q.From, To: q.To}
+	f := messaging.MessageFilter{TenantID: p.TenantID, Recipient: str(q.Recipient), From: q.From, To: q.To, Live: &p.Live}
 	if q.RequestId != nil {
 		f.RequestID = q.RequestId.String()
 	}
@@ -260,6 +263,9 @@ func (s *server) GetMessageRequest(ctx context.Context, req publicgen.GetMessage
 		return nil, err
 	}
 	r, counts, err := s.svc.Messages.GetRequest(ctx, p.TenantID, req.RequestId.String())
+	if err == nil && r.Live != p.Live {
+		err = messaging.ErrNotFound
+	}
 	if err != nil {
 		return nil, mapErr(err, "message request")
 	}
@@ -280,7 +286,7 @@ func (s *server) CancelMessageRequest(ctx context.Context, req publicgen.CancelM
 	if err != nil {
 		return nil, err
 	}
-	n, err := s.svc.Messages.CancelRequest(ctx, p.TenantID, req.RequestId.String(), "api:"+p.KeyID)
+	n, err := s.svc.Messages.CancelRequestFor(ctx, p.TenantID, p.Live, req.RequestId.String(), "api:"+p.KeyID)
 	if err != nil {
 		return nil, mapErr(err, "message request")
 	}
@@ -294,6 +300,12 @@ func (s *server) ListInbound(ctx context.Context, req publicgen.ListInboundReque
 		return nil, err
 	}
 	q := req.Params
+	if !p.Live {
+		// Inbound SMS are real messages from real people; a sandbox key
+		// (handed to dev/CI code) never reads them.
+		return publicgen.ListInbound200JSONResponse(publicgen.InboundList{Items: []publicgen.InboundMessage{},
+			NextCursor: nullStr("")}), nil
+	}
 	items, next, err := s.svc.Inbound.List(ctx, inbound.Filter{TenantID: p.TenantID, Line: str(q.Line), From: q.From, To: q.To},
 		page(q.Cursor, q.Limit))
 	if err != nil {

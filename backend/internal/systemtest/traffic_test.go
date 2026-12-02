@@ -1,6 +1,7 @@
 package systemtest
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
@@ -208,6 +209,15 @@ func (s *system) customerTraffic(op *operator) {
 		st := s.smsc.Stats()
 		return st.Binds > bindsBefore && len(s.smsc.Binds(smscSystem)) > 0, fmt.Sprintf("%+v", st)
 	})
+	// Mounted (smpp, messaging) admin routes are audited like core's.
+	var rebindAudits int
+	if err := s.api.DB.QueryRow(context.Background(), `SELECT count(*) FROM audit_logs WHERE action = 'smpp.rebind_request'
+		AND entity_id = $1 AND actor_type = 'admin' AND actor_id = $2`, op.smppAcc, op.root.id).Scan(&rebindAudits); err != nil {
+		t.Fatal(err)
+	}
+	if rebindAudits != 1 {
+		t.Fatalf("rebind audit rows = %d, want 1", rebindAudits)
+	}
 	out = live.must(live.do(http.MethodPost, "/sms", map[string]any{"sender": lineSMPP, "body": long,
 		"recipients": []string{"09122000004"}}), http.StatusAccepted)
 	r7 := parseSent(t, out)

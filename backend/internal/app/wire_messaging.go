@@ -99,7 +99,7 @@ func (a *App) wireMessaging(_ context.Context) error {
 		Ledger: a.Ledger, Pricer: a.Pricer, Tenants: a.Tenants, Lines: a.Lines, Templates: a.Templates,
 		Accounts: a.ProviderAccounts, Settings: a.Settings,
 		Planner: planner, Circuits: circuits, Providers: a.ProviderManager, Placement: a.Providers.Placement,
-		Webhooks: hooks,
+		Webhooks: hooks, ShuttingDown: a.ShuttingDown,
 	})
 	dlrSvc := &dlr.Service{DB: a.DB, Jobs: a.Jobs, Messages: msgs, Accounts: a.ProviderAccounts,
 		Providers: a.ProviderManager, Placement: a.Providers.Placement, Log: a.Log, Clock: a.Clock}
@@ -118,6 +118,7 @@ func (a *App) wireMessaging(_ context.Context) error {
 			river.AddWorkerSafely(w, &messaging.SubmitWorker{S: msgs}),
 			river.AddWorkerSafely(w, &messaging.SandboxWorker{S: msgs}),
 			river.AddWorkerSafely(w, &messaging.SweepWorker{S: msgs}),
+			river.AddWorkerSafely(w, &messaging.RerouteWorker{S: msgs}),
 			dlrSvc.RegisterWorkers(w),
 			inb.RegisterWorkers(w),
 			hooks.RegisterWorkers(w),
@@ -139,7 +140,8 @@ func (a *App) wireMessaging(_ context.Context) error {
 
 	// Per-process reconciler of the submit queues (never runs in cmd/api).
 	rec := &messaging.Reconciler{Accounts: a.ProviderAccounts, DB: a.DB, Queues: a, Adapters: a.ProviderManager,
-		Placement: a.Providers.Placement, InGateway: a.Process == ProcessSMPPGateway, Log: a.Log}
+		Placement: a.Providers.Placement, InGateway: a.Process == ProcessSMPPGateway, Log: a.Log,
+		Reroute: msgs.EnqueueReroute}
 	a.AddBackground("provider-accounts", rec.Run)
 
 	// Admin routes (messaging.yaml).

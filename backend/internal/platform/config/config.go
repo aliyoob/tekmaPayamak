@@ -50,6 +50,10 @@ const DefaultPishgamRayanBaseURL = "https://smsapi.pishgamrayan.com"
 // Config is the union of settings used by all binaries. Fields a binary does
 // not need are simply ignored by it.
 type Config struct {
+	// Env (TEKMA_ENV, required: dev|test|staging|prod) selects the
+	// environment. There is no default: dev relaxes several protections
+	// (fake provider kind, private webhook targets, non-Secure cookies), so a
+	// deployment that forgot the variable must not start as dev.
 	Env Env
 
 	// DatabaseURL is a pgx connection string, e.g.
@@ -68,6 +72,20 @@ type Config struct {
 	// the Admin API to all interfaces in staging/prod, e.g. inside a
 	// container whose port is only published on a private network.
 	AdminAllowPublic bool
+	// AdminTrustedProxies (ADMIN_TRUSTED_PROXIES, comma-separated IP
+	// addresses or CIDR prefixes) are the reverse proxies in front of the
+	// Admin API whose X-Forwarded-For is believed (httpx.ClientIP): the
+	// admin panel's Next server, which proxies /admin/v1, and the TLS proxy
+	// in front of it. The client IP feeds the login throttle, sessions and
+	// audit logs. Empty = the TCP peer is the client. Every listed proxy
+	// must append the address it received the request from (`next start`
+	// keeps a client-supplied X-Forwarded-For when it is the first hop, so
+	// put a TLS proxy that appends in front of it).
+	AdminTrustedProxies []netip.Prefix
+	// PublicTrustedProxies (PUBLIC_TRUSTED_PROXIES) is the same for the
+	// Public API (TLS terminator / load balancer); the client IP is what API
+	// key IP allowlists check.
+	PublicTrustedProxies []netip.Prefix
 	// GatewayMetricsAddr (GATEWAY_METRICS_ADDR, optional) is where
 	// cmd/smpp-gateway serves /healthz, /status and /metrics; empty = not
 	// served. A host:port listen address like PublicAddr. Only the gateway
@@ -125,7 +143,7 @@ type Config struct {
 // Load reads configuration from the environment and validates it.
 func Load() (Config, error) {
 	c := Config{
-		Env:                      Env(getenv("TEKMA_ENV", string(EnvDev))),
+		Env:                      Env(strings.TrimSpace(os.Getenv("TEKMA_ENV"))),
 		DatabaseURL:              os.Getenv("DATABASE_URL"),
 		PublicAddr:               getenv("PUBLIC_ADDR", ":8080"),
 		AdminAddr:                getenv("ADMIN_ADDR", "127.0.0.1:8081"),
@@ -140,6 +158,12 @@ func Load() (Config, error) {
 	var errs []error
 	var err error
 	if c.AdminAllowPublic, err = boolEnv("ADMIN_ALLOW_PUBLIC", false); err != nil {
+		errs = append(errs, err)
+	}
+	if c.AdminTrustedProxies, err = prefixListEnv("ADMIN_TRUSTED_PROXIES"); err != nil {
+		errs = append(errs, err)
+	}
+	if c.PublicTrustedProxies, err = prefixListEnv("PUBLIC_TRUSTED_PROXIES"); err != nil {
 		errs = append(errs, err)
 	}
 	if c.ShutdownTimeout, err = durationEnv("SHUTDOWN_TIMEOUT", DefaultShutdownTimeout); err != nil {
@@ -163,8 +187,10 @@ func (c Config) Validate() error {
 	var errs []error
 	switch c.Env {
 	case EnvDev, EnvTest, EnvStaging, EnvProd:
+	case "":
+		errs = append(errs, errors.New("TEKMA_ENV is required (dev|test|staging|prod); it has no default so a deployment never starts with development relaxations by accident"))
 	default:
-		errs = append(errs, fmt.Errorf("TEKMA_ENV: unknown value %q", c.Env))
+		errs = append(errs, fmt.Errorf("TEKMA_ENV: unknown value %q (want dev|test|staging|prod)", c.Env))
 	}
 	if c.DatabaseURL == "" {
 		errs = append(errs, errors.New("DATABASE_URL is required"))
@@ -354,6 +380,40 @@ func listEnv(key string) []string {
 		}
 	}
 	return out
+}
+
+// prefixListEnv parses a comma-separated list of IP addresses ("10.0.0.5",
+// "::1") and CIDR prefixes ("10.0.0.0/8"); an address is a single-address
+// prefix. Unset or empty gives nil.
+func prefixListEnv(key string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, item := range listEnv(key) {
+		p, err := parsePrefix(item)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %q is not an IP address or CIDR prefix", key, item)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+func parsePrefix(s string) (netip.Prefix, error) {
+	if strings.Contains(s, "/") {
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			return netip.Prefix{}, err
+		}
+		if p.Addr().Is4In6() {
+			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+		}
+		return p.Masked(), nil
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	a = a.Unmap()
+	return netip.PrefixFrom(a, a.BitLen()), nil
 }
 
 func boolEnv(key string, def bool) (bool, error) {

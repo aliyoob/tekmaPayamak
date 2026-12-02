@@ -25,7 +25,9 @@ type Query struct {
 	// the accounts that have one and send the rendered text).
 	TemplateID    string
 	AllowRendered bool
-	// Kind is the submit shape, for capability breakers.
+	// Kind is the submit shape, for capability breakers: SubmitTemplate for
+	// template sends (each candidate without the template's ref is checked
+	// as SubmitBroadcast, the rendered text it would be sent).
 	Kind providers.SubmitKind
 	// Exclude lists accounts already tried (failover).
 	Exclude []string
@@ -125,13 +127,26 @@ func (p *Planner) order(ctx context.Context, q db.Querier, req Query) ([]string,
 	return base, nil
 }
 
+// candidateKind is the submit shape an account is actually sent: a
+// template send (Query.Kind SubmitTemplate) goes as rendered text
+// (SubmitBroadcast) through an account without the template's provider
+// ref. Capability breakers are keyed by that shape (the submit worker
+// trips them with the kind of the call it made), so an account that
+// refused rendered OTPs is degraded for the next rendered OTP.
+func candidateKind(k providers.SubmitKind, usesTemplate bool) providers.SubmitKind {
+	if k == providers.SubmitTemplate && !usesTemplate {
+		return providers.SubmitBroadcast
+	}
+	return k
+}
+
 func (p *Planner) degraded(ctx context.Context, q db.Querier, account string, req Query, usesTemplate bool) (bool, error) {
 	keys := []Key{AccountKey(account), {AccountID: account, Scope: providers.ScopeSenderLine, Subject: req.Line.Number}}
 	if usesTemplate {
 		keys = append(keys, Key{AccountID: account, Scope: providers.ScopeTemplate, Subject: req.TemplateID})
 	}
-	if req.Kind != 0 {
-		keys = append(keys, Key{AccountID: account, Scope: providers.ScopeCapability, Subject: req.Kind.String()})
+	if kind := candidateKind(req.Kind, usesTemplate); kind != 0 {
+		keys = append(keys, Key{AccountID: account, Scope: providers.ScopeCapability, Subject: kind.String()})
 	}
 	for _, k := range keys {
 		open, err := p.Circuits.IsOpen(ctx, q, k)

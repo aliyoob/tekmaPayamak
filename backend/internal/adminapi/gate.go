@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -46,14 +45,16 @@ func reqInfoFrom(ctx context.Context) *reqInfo {
 // principalFrom returns the session principal of ctx, or nil.
 func principalFrom(ctx context.Context) *iam.Principal { return reqInfoFrom(ctx).principal }
 
-// clientIP is the TCP peer address. X-Forwarded-For is not trusted: the
-// Admin API is reached directly on the internal network (ADMIN_ADDR).
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
+// clientIP is the client address (httpx.ClientIP): the TCP peer, or the
+// X-Forwarded-For client when the peer is one of ADMIN_TRUSTED_PROXIES
+// (the admin panel's Next proxy and the TLS proxy in front of it). It
+// feeds the login throttle, admin_sessions.ip, login challenges and audit
+// logs. "" when the peer address cannot be parsed.
+func (s *Server) clientIP(r *http.Request) string {
+	if a := httpx.ClientIP(r, s.trustedProxies); a.IsValid() {
+		return a.String()
 	}
-	return host
+	return ""
 }
 
 func safeMethod(m string) bool {
@@ -105,7 +106,7 @@ func authorize(op string, p *iam.Principal) *httpx.Error {
 // authorization and spec validation (see the package doc).
 func (s *Server) gate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		info := &reqInfo{w: w, ip: clientIP(r)}
+		info := &reqInfo{w: w, ip: s.clientIP(r)}
 		ctx := context.WithValue(r.Context(), reqInfoKey{}, info)
 		actor := audit.Actor{Type: audit.ActorSystem, IP: info.ip, RequestID: httpx.RequestID(ctx)}
 		if c, err := r.Cookie(SessionCookie); err == nil && c.Value != "" {

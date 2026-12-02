@@ -84,7 +84,7 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, v any, maxBytes int64) e
 func RequestErrorHandler(log *slog.Logger, maxBytes int64) func(w http.ResponseWriter, r *http.Request, err error) {
 	return func(w http.ResponseWriter, r *http.Request, err error) {
 		if log != nil {
-			log.DebugContext(r.Context(), "request rejected", "err", err, "request_id", RequestID(r.Context()), "path", r.URL.Path)
+			log.DebugContext(r.Context(), "request rejected", "err", err, "request_id", RequestID(r.Context()), "path", LogPath(r.URL.Path))
 		}
 		var e *Error
 		switch {

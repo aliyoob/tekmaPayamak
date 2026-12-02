@@ -51,6 +51,9 @@ type MessageFilter struct {
 	Status    providers.Status
 	AccountID string
 	From, To  *time.Time
+	// Live, when set, selects live (true) or sandbox (false) messages only:
+	// an API key sees the traffic of its own mode.
+	Live *bool
 }
 
 // ListMessages pages messages newest first.
@@ -87,6 +90,9 @@ func (s *Service) ListMessages(ctx context.Context, f MessageFilter, p Page) ([]
 	}
 	if f.Status != "" {
 		add("status = ?", string(f.Status))
+	}
+	if f.Live != nil {
+		add("live = ?", *f.Live)
 	}
 	if f.From != nil {
 		add("created_at >= ?", *f.From)

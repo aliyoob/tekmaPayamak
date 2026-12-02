@@ -113,7 +113,11 @@ paths:
         - `sent`: it was sent → SUBMITTED, the reservation is captured and
           delivery reports are polled when the provider batch is known.
         409 `not_ambiguous` when the message is not AMBIGUOUS (e.g. a delivery
-        report resolved it meanwhile).
+        report resolved it meanwhile). 409 `tenant_inactive` for `resend`
+        when the tenant may no longer send (suspended, closed or KYC not
+        verified): decide `failed` or `sent` instead. Queued messages of
+        such a tenant are never submitted; they end FAILED with error code
+        `messaging.tenant_inactive` and their reservation is released.
       x-permission: messages.manage
       parameters:
         - $ref: '#/components/parameters/MessageId'
