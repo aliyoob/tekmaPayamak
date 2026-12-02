@@ -1,0 +1,216 @@
+openapi: 3.0.3
+info:
+  title: tekmaPayamak Admin API — smpp
+  version: 0.1.0
+  description: |
+    Runtime state of direct SMPP connections (provider accounts of kind
+    `smpp`). Owner: smpp session. Served by cmd/api under /admin/v1
+    (`a.AddAdminRoutes("smpp", …)`), generated into
+    `internal/providers/smpp/smppapi` with oapi-codegen (strict server, same
+    options as core.yaml, see README.md).
+
+    SMPP binds live only in `cmd/smpp-gateway`. The gateway persists each
+    bind's state every 5 seconds (table `smpp_bind_status`); these
+    endpoints read that table, so they work in cmd/api without the gateway
+    and show the last known state when it is down (`stale`). A rebind is a
+    request the gateway picks up within ~2 seconds.
+
+    Connection settings (host, port, system_id, bind type, TPS, window, TON/NPI,
+    concatenation) are `ProviderConfigSMPP` in core.yaml and are edited through
+    the provider account endpoints there; editing them re-binds the account.
+
+    Conventions are those of core.yaml (session cookie + `X-CSRF-Token` on
+    non-GET, `x-permission` values from core's `Permission` enum, problem+json
+    errors with a stable `code`, `{items, nextCursor}` lists, RFC 3339 UTC
+    times). This file is self-contained for code generation: `Problem` and
+    `ProblemFieldError` are copied verbatim from core.yaml.
+servers:
+  - url: /admin/v1
+security:
+  - session: []
+tags:
+  - name: smpp
+    description: Live state of SMPP binds and manual rebind.
+
+paths:
+  /smpp/binds:
+    get:
+      tags: [smpp]
+      operationId: listSmppBinds
+      summary: Bind status of SMPP accounts
+      description: |
+        Every bind the gateway reported, ordered by account, role and index.
+        Bounded list (no cursor): at most 32 binds per account. A bind is
+        `stale` when its row was not refreshed for 15 seconds (gateway down,
+        or the account was disabled and its binds closed).
+      x-permission: providers.read
+      parameters:
+        - name: accountId
+          in: query
+          description: Only this provider account.
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Binds.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SmppBindList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /provider-accounts/{providerAccountId}/smpp/rebind:
+    parameters: [{ $ref: '#/components/parameters/ProviderAccountId' }]
+    post:
+      tags: [smpp]
+      operationId: rebindSmppAccount
+      summary: Drop and re-open every bind of an SMPP account
+      description: |
+        Records a rebind request; the gateway that holds the account's binds
+        unbinds each of them and reconnects at once (no backoff). Submits in
+        flight on a dropped bind end as for any connection loss. Repeating the
+        request before it ran only refreshes it. 404 `not_found` for an unknown
+        account, 409 `not_smpp` when the account is not of kind `smpp`.
+      x-permission: providers.manage
+      responses:
+        '202':
+          description: Request recorded.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SmppRebindRequest' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: tekma_admin_session
+      description: HttpOnly session cookie set by /auth/totp/verify.
+
+  parameters:
+    ProviderAccountId: { name: providerAccountId, in: path, required: true, schema: { type: string, format: uuid } }
+
+  responses:
+    BadRequest:
+      description: '`invalid_request`: a path/query/header parameter that does not parse.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: '`unauthorized` (no or expired session).'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: '`forbidden` (missing the operation''s x-permission; detail names it) or `password_change_required`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: '`not_found`: the resource in the path does not exist.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Conflicts with the current state; `code` is documented on the operation.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Problem:
+      description: Any other error (including 500 `internal`).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    Problem:
+      type: object
+      description: RFC 9457 problem details (platform/httpx.WriteError).
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, description: 'https://docs.tekmapayamak.ir/errors/<code>' }
+        title: { type: string }
+        status: { type: integer }
+        code: { type: string, description: 'Stable machine code, e.g. invalid_credentials.' }
+        detail: { type: string }
+        instance: { type: string }
+        requestId: { type: string }
+        errors:
+          type: array
+          items: { $ref: '#/components/schemas/ProblemFieldError' }
+    ProblemFieldError:
+      type: object
+      required: [field, code, message]
+      properties:
+        field: { type: string, description: 'JSON field path in the request body, e.g. config.port.' }
+        code: { type: string }
+        message: { type: string }
+
+    SmppBindRole:
+      type: string
+      description: '`trx` transceiver; `tx` transmitter and `rx` receiver (bindType `tx_rx`).'
+      enum: [trx, tx, rx]
+    SmppBindState:
+      type: string
+      description: |
+        `connecting` dialling/binding; `bound` usable; `backoff` waiting before
+        the next attempt after a failure (see `lastError`); `closed` the
+        account's adapter was closed (account disabled or edited, gateway
+        shutdown).
+      enum: [connecting, bound, backoff, closed]
+    SmppBindCounters:
+      type: object
+      description: Cumulative since the gateway built the account's adapter (reset on rebuild).
+      required: [submitted, accepted, refused, throttled, noResponse, receipts, mo, binds, bindErrors]
+      properties:
+        submitted: { type: integer, format: int64, description: submit_sm written. }
+        accepted: { type: integer, format: int64, description: submit_sm_resp ESME_ROK. }
+        refused: { type: integer, format: int64, description: submit_sm_resp with an error status (throttles included). }
+        throttled: { type: integer, format: int64, description: ESME_RTHROTTLED / ESME_RMSGQFUL. }
+        noResponse: { type: integer, format: int64, description: submit_sm without submit_sm_resp in time. }
+        receipts: { type: integer, format: int64, description: Delivery receipts received. }
+        mo: { type: integer, format: int64, description: MO messages (parts) received. }
+        binds: { type: integer, format: int64, description: Successful binds. }
+        bindErrors: { type: integer, format: int64, description: Failed bind attempts and dropped connections. }
+    SmppBind:
+      type: object
+      required: [accountId, index, role, instance, state, stateSince, lastError, lastErrorAt, smscSystemId, windowSize, inFlight, counters, updatedAt, stale]
+      properties:
+        accountId: { type: string, format: uuid }
+        index: { type: integer, minimum: 0, maximum: 15, description: 'Bind slot (0 .. binds-1); with tx_rx each slot has a tx and an rx bind.' }
+        role: { $ref: '#/components/schemas/SmppBindRole' }
+        instance: { type: string, description: 'Gateway process holding the bind (host:pid).' }
+        state: { $ref: '#/components/schemas/SmppBindState' }
+        stateSince: { type: string, format: date-time }
+        lastError:
+          type: string
+          nullable: true
+          description: Last bind failure or connection loss (never contains the password).
+        lastErrorAt: { type: string, format: date-time, nullable: true }
+        smscSystemId: { type: string, description: system_id returned by the SMSC in bind_resp ('' if none). }
+        windowSize: { type: integer, description: Max unacknowledged submit_sm (0 for rx binds). }
+        inFlight: { type: integer, description: submit_sm awaiting a response at the last report. }
+        counters: { $ref: '#/components/schemas/SmppBindCounters' }
+        updatedAt: { type: string, format: date-time, description: When the gateway last reported this bind. }
+        stale: { type: boolean, description: 'updatedAt older than 15 seconds: the state may be out of date.' }
+    SmppBindList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/SmppBind' }
+        nextCursor: { type: string, nullable: true, description: Always null (bounded list). }
+    SmppRebindRequest:
+      type: object
+      required: [accountId, requestedAt]
+      properties:
+        accountId: { type: string, format: uuid }
+        requestedAt: { type: string, format: date-time }

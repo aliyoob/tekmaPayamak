@@ -1,0 +1,13 @@
+package: smppapi
+output: smpp.gen.go
+generate:
+  models: true
+  chi-server: true
+  strict-server: true
+output-options:
+  # Three-state PATCH fields: nullable.Nullable[T] distinguishes absent / null / value.
+  nullable-type: true
+compatibility:
+  # Enum constants are always <Type><Value>, so adding an enum later never
+  # renames existing constants.
+  always-prefix-enum-values: true
