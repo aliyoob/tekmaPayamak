@@ -16,7 +16,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "generate": "orval --config orval.config.ts && prettier --write --log-level warn src/api/core",
+    "generate": "orval --config orval.config.ts && prettier --write --log-level warn src/api/core src/api/messaging src/api/smpp",
     "msw:init": "msw init public --save=false",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
