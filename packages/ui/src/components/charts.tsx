@@ -35,12 +35,21 @@ export interface AreaChartProps {
   className?: string;
 }
 
-function niceMax(v: number): number {
-  if (v <= 0) return 4;
-  const exp = Math.pow(10, Math.floor(Math.log10(v)));
-  const f = v / exp;
-  const nice = f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10;
-  return nice * exp;
+/** Number of intervals on the Y axis. */
+const Y_STEPS = 4;
+
+/**
+ * A round tick step so that Y_STEPS steps cover v: 1, 2, 2.5 or 5 × 10ⁿ,
+ * never fractional (counts and rial amounts are integers), so small values
+ * get ticks like 0–1–2–3–4 instead of 0–1.3–2.5–3.8–5.
+ */
+export function niceStep(v: number): number {
+  if (v <= 0) return 1;
+  const raw = v / Y_STEPS;
+  const exp = Math.pow(10, Math.floor(Math.log10(raw)));
+  const f = raw / exp;
+  const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * exp;
+  return Math.max(1, Math.ceil(step));
 }
 
 /** Monotone cubic path through the points (no overshoot below zero). */
@@ -111,7 +120,8 @@ export function AreaChart({
   const pad = { top: 16, bottom: 30, axis: 48, side: 8 };
   const innerW = Math.max(0, width - pad.axis - pad.side);
   const innerH = height - pad.top - pad.bottom;
-  const max = useMemo(() => niceMax(Math.max(0, ...data.map((d) => Math.max(d.value, d.secondary ?? 0)))), [data]);
+  const step = useMemo(() => niceStep(Math.max(0, ...data.map((d) => Math.max(d.value, d.secondary ?? 0)))), [data]);
+  const max = step * Y_STEPS;
 
   // RTL: the y axis sits on the right; x runs right → left.
   const plotStart = rtl ? pad.side : pad.axis;
@@ -130,7 +140,7 @@ export function AreaChart({
     : '';
   const secondPath = second ? monotonePath(rtl ? [...second].reverse() : second) : '';
 
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * max);
+  const ticks = Array.from({ length: Y_STEPS + 1 }, (_, i) => i * step);
   const labelEvery = Math.max(1, Math.ceil(data.length / Math.max(2, Math.floor(innerW / 72))));
 
   const pick = (clientX: number) => {
