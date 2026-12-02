@@ -1,169 +1,97 @@
-# Portal build — kyc agent progress (paused 2026-12-02)
+# Portal build — kyc agent (KYC, payments, wallet)
 
 Scope (from `portal-build-brief.md`): `internal/kyc/**`, `internal/payments/**`,
 `internal/app/wire_kyc.go`, `internal/portalapi/area_kyc.go` + `{kyc,wallet}_*.go`,
 migrations `*_kyc_*`, `*_payments_*`, `api/admin/kyc.yaml` (+ generated package),
-`internal/tenant/kyc*.go`, `internal/billing/portal*.go`, the `KycStatus`/`kycLevel`
-additions in `api/admin/core.yaml` and their adminapi mapping.
+`internal/tenant/kyc*.go`, `internal/billing/portal*.go`, the KYC/ledger additions in
+`api/admin/core.yaml` and their adminapi mapping. **Status: complete; nothing uncommitted.**
 
 ## Commits
 
 | Hash | What |
 |---|---|
-| `2499e7d` | `feat(kyc)`: tenant KYC helpers, `internal/kyc` (contract, service, admin side), `kyc/fake`, migration `20261203131500_kyc_init.sql` |
-| `16d1d71` | `style(kyc)`: gofmt |
-| `1715c81` | `feat(payments)`: `internal/payments` (+ `payments/fake` with its page), `internal/billing/portal.go`, migration `20261203131600_payments_init.sql` |
+| `2499e7d`, `16d1d71` | `internal/kyc` (contract, service, admin side), `kyc/fake`, tenant KYC helpers, migration `20261203131500_kyc_init.sql` |
+| `1715c81` | `internal/payments` (+ `payments/fake` and its page), `internal/billing/portal.go`, migration `20261203131600_payments_init.sql` |
+| `17ddc38` | `wire_kyc.go`: services, `App.KYC()`, workers, periodic jobs, queues by process |
+| `cffb730` | fake gateway page in neutral wording («درگاه پرداخت آزمایشی تکما», badge «شبیه‌ساز») |
+| `1b22583` | portal handlers: the 24 kyc and wallet operations, fake page route via `extraRoutes` (dev/test) |
+| `91c67de`, `d3da728` | portal handler tests (shared harness) incl. cross-account 404s |
+| `d0cc038` | additive spec fixes of the kyc/wallet tags (error codes), portalgen regenerated |
+| `528cdd0` | `api/admin/kyc.yaml`, `internal/kyc/kycadmin` (+ `kycadmingen`), mounted with `a.AddAdminRoutes("kyc", …)`, tests |
+| `516e5b5` | `core.yaml`: `KycStatus.checking`, `Tenant.kycLevel`, `LedgerEntry.kind` `topup_online`; coreapi regenerated; `tenantView` maps the level |
 
-Nothing of mine is uncommitted. Everything committed builds, vets and passes
-(`go test ./internal/kyc/... ./internal/payments/...` with `TEST_DATABASE_URL`).
+## Portal operations (all implemented and tested through the real router)
 
-## Done (domain layer, tested)
+kyc: getKyc, lookupPostalCode, submitKycPerson, submitKycCompany, startLiveness,
+completeLiveness, listKycDocuments, uploadKycDocument, deleteKycDocument, getCommitment,
+acceptCommitment (no body → 202 challenge; with code → 200), submitKycReview.
+wallet: getWallet, listLedger, getPriceList, listPayments, createPayment, getPayment,
+verifyPayment, listTopups, createTopup, uploadTopupReceipt, listInvoices, getInvoice.
+Error codes per operation are in the spec descriptions (commit `d0cc038`).
 
-- **`internal/tenant/kyc_portal.go`**: document helpers with review state
-  (`ListKYCDocuments`, `GetKYCDocument`, `InsertKYCDocument` without status side effects,
-  `DeleteKYCDocumentTx`, `SetKYCDocumentStatus`, `KYCDocumentContent`), `LockKYC`,
-  `ReadRecord`, `ApplyKYC` (status/level/legal data/activation, `CheckStatusChange` enforced).
-- **`internal/kyc`**: `Inquirer` contract exactly as plan §4.6 (+ optional
-  `SignatoryInquirer`, `LivenessMediaSubmitter`, `CostReporter`), `Error{Class, Reason}`
-  (temporary → retry, permanent → reason, review → manual). Service:
-  `SubmitPerson`, `LookupPostal`, `RunCheck` (job `kyc.check`, queue `kyc`, backoff 30s…15m,
-  6 attempts then manual review `provider_unavailable`), `SubmitCompany`,
-  `StartLiveness`/`CompleteLiveness`, `ListDocuments`/`UploadDocument`/`DeleteDocument`,
-  `Commitment`/`StartCommitment`/`AcceptCommitment` (OTP `notify.PurposeCommitment` to the
-  tenant's `contact_mobile`), `SubmitReview`, `State` (ordered steps, one `current`),
-  automatic level 2 (`maybeLevel2`), admin `ListCases` (risk flags
-  `shared_national_code`, `repeated_shahkar_failures`, `ip_burst`, `liveness_failed`,
-  `company_inactive`), `Case` (audited view), `DocumentContent`, `LivenessMedia` (audited),
-  `ReviewDocument`, `Decide` (company level 2 = four-eyes: first approval recorded, second
-  independent admin grants), `Export` (audited, with sending summary), `Buyer` (invoice
-  identity), `Maintain` (job `kyc.maintenance`). 24h result cache, 3 attempts/day per
-  account and per national-code hash, national code/birth date/postal/address encrypted
-  with `a.Box`, keyed hash key in `kyc_secrets` (created on first use).
-- **`internal/kyc/fake`**: scriptable simulator, dev rules below.
-- **`internal/billing/portal.go`**: `KindTopupOnline`, `PGLedger.CreditOnline` (ref
-  `payment:<id>`, replay-safe, `ErrRefConflict`), `Wallet.StoreReceiptTx`,
-  `Wallet.CreateTopupTx`, `Pricing.TenantPrices` (unit VAT + levy per row).
-- **`internal/payments`**: `Gateway` contract (`Create`, `Verify`, `Inquiry`, optional
-  `Refunder`), service `Wallet`, `Create` (Idempotency-Key, KYC ≥ 1, 100k–500M rial, 5M
-  rial/day for accounts < 30 days, 10/hour), `Verify` (row lock + ledger ref → credit
-  once; invoice `1405-000001` gapless per Jalali year in the same tx; audit; notify
-  `payment_paid`), `Reconcile` (job `payments.reconcile`, queue `payments`; verifies after
-  1 min, expires after 30 min), `Get`/`List` (also admin, all tenants), invoices,
-  `UploadReceipt`/`CreateTopup`/`ListTopups` (customer bank transfers into billing's
-  top-ups; admins decide with the existing `DecideTopup`, so `OnTopupDecided` notifies).
-- **`internal/payments/fake`**: DB-backed (`payment_fake_sessions`, shared by api and
-  worker) with `Mount(chi.Router)` serving `/_fake/gateway/{token}` (Persian RTL bank-style
-  page, amount in toman, «پرداخت موفق», «انصراف», «خطا», «با تأخیر در تسویه») →
-  303 to `<PortalOrigin>/wallet/payments/{id}/return?status=ok|canceled|failed`;
-  `Complete`, `FailNext`, `SessionOf` for tests.
+## Admin API (`api/admin/kyc.yaml`) — notes for the admin frontend
 
-## Left (concrete)
+| Operation | Permission | Notes |
+|---|---|---|
+| `GET /kyc/cases` listKycCases | tenants.kyc | default filter `queue` (pending + review requests), also `in_review`, `all`, a KYC status; `level`, `accountType`, `flag`; longest waiting first; opaque cursor |
+| `GET /kyc/cases/{tenantId}` getKycCase | tenants.kyc | shows the **decrypted national code and birth date**; every view is audited (`kyc.case_view`) — fetch on open, not in lists or prefetch |
+| `GET …/documents/{documentId}/content` | tenants.kyc | stored type, `Content-Disposition: inline`, `no-store`, CSP (sandbox except PDF); fetch with credentials and show from a blob URL in an in-page viewer (no download button by default); audited |
+| `GET …/liveness/{sessionId}/media` | tenants.kyc | webm/mp4/jpeg/png, same headers; audited |
+| `POST …/documents/{documentId}/review` | kyc.review | `{decision: accept\|reject, reason}`; reject needs a `KycReasonCode`; 409 `already_decided` |
+| `POST …/decision` | kyc.review | `{decision, level, reason, note, legalName}`; company level 2 = two admins: first answer has `awaitingSecondApproval: true` and `summary.firstApprovalBy` is set; same or linked admin → 409 `four_eyes_violation`; 409 `kyc_incomplete` (missing steps in `detail`), `invalid_kyc_transition`, `kyc_in_progress`; 422 `legal_name_required` (manual cases without a registry name) |
+| `GET …/export` | kyc.export | identity file JSON (case + sending summary); audited |
+| `GET /online-payments`, `/online-payments/{id}` | wallet.read | filters `tenantId`, `status` |
 
-1. **`internal/app/wire_kyc.go`** (still the stub): build `kyc.New` (Inquirer =
-   `kycfake.New(a.Clock)` when `Cfg.KYCProvider == "fake"`, nil when ""; Jobs = `a.Jobs`;
-   Notifier = lazy `a.NotifierOrNop()`; OTP = `func() notify.OTP { if cs := a.Customers(); cs != nil { return cs.OTP }; return nil }`;
-   FourEyes = `iam.NewService(a.DB, a.Box, a.Clock, a.Log, iam.Config{}).CredentialLinkBetween`
-   → `&kyc.FourEyesError{Link: string(link)}` when linked), `payments.New` (Gateway =
-   `payfake.New(a.DB, a.Clock, a.Cfg.PortalOrigin())` when `Cfg.PaymentGateway == "fake"`;
-   Buyer = adapter over `kyc.Service.Buyer`; PortalOrigin = `a.Cfg.PortalOrigin()`).
-   Register unconditionally: workers `kyc.CheckWorker`, `kyc.MaintenanceWorker`,
-   `payments.ReconcileWorker`; periodic `payments.reconcile` (every minute, queue
-   `payments`, `UniqueOpts{ByState: dlr.OneAtATime}`) and `kyc.maintenance` (daily, queue
-   `kyc`). Gate `a.AddQueue(kyc.QueueKYC, 4)` and `a.AddQueue(payments.QueuePayments, 2)` by
-   `a.Process == ProcessWorker`. Accessor `App.KYC()` (sync.Map like `wire_customers.go`)
-   returning `{KYC, FakeInquirer, Payments, FakeGateway}`. Mount admin routes with
-   `a.AddAdminRoutes("kyc", …)`.
-2. **Portal handlers** `internal/portalapi/area_kyc.go` (+ `kyc_*.go`, `wallet_*.go`) for
-   the 24 operations — all are still the 501 stubs. Map: getKyc→`State`,
-   lookupPostalCode→`LookupPostal`, submitKycPerson→`SubmitPerson` (202),
-   submitKycCompany→`SubmitCompany` (202), startLiveness→`StartLiveness` (201),
-   completeLiveness→`CompleteLiveness` (multipart `file`), list/upload/deleteKycDocument,
-   getCommitment, acceptCommitment (no body → `StartCommitment` 202 `OtpChallenge`; body →
-   `AcceptCommitment` 200), submitKycReview→`SubmitReview`; getWallet→`payments.Wallet`,
-   listLedger→`billing.Wallet.ListEntries(tenant)`, getPriceList→`Pricing.TenantPrices`
-   (`vatPercent = bp/100`), list/get/create/verifyPayment, list/createTopup,
-   uploadTopupReceipt, list/getInvoice. Mount `FakeGateway.Mount` via `s.extraRoutes`
-   only in dev/test. Error mapping: comments on `kyc/errors.go` and `payments/service.go`
-   (`*kyc.LimitError`/`*payments.LimitError` → `tooMany(ctx, code, RetryAfter)`,
-   `*kyc.IncompleteError` → 409 `kyc_incomplete` with `Missing` in detail,
-   `*kyc.ProviderError`/`*payments.GatewayError` → 502 `gateway_error`,
-   `notify.ErrInvalidCode`/`ErrChallengeExpired`/`kyc.ErrMobileMismatch` → 401
-   `invalid_code`/`challenge_expired`, `*notify.RateLimitError` → 429).
-3. **`api/admin/kyc.yaml`** + generated package (`internal/kyc/kycadmin/kycadmingen`) +
-   server `internal/kyc/kycadmin` (pattern: `internal/messaging/msgadmin`, with
-   `OperationPermissions` and the spec test). Planned operations: `GET /kyc/cases`
-   (tenants.kyc; status/level/type/flag filters), `GET /kyc/cases/{tenantId}`
-   (tenants.kyc), `GET …/documents/{documentId}/content` (tenants.kyc, inline),
-   `GET …/liveness/{sessionId}/media` (tenants.kyc), `POST …/documents/{documentId}/review`
-   (kyc.review), `POST …/decision` (kyc.review; 202 when awaiting the second approval),
-   `GET …/export` (kyc.export), `GET /online-payments` and `/online-payments/{paymentId}`
-   (wallet.read). Paths avoid core.yaml's `/tenants/{id}/kyc/*`.
-4. **`api/admin/core.yaml`**: add `checking` to `KycStatus`, optional `kycLevel` to
-   `Tenant`, and `topup_online` to `LedgerEntry.kind`; regenerate `internal/adminapi/coreapi`;
-   map `KycLevel` in `internal/adminapi/tenants.go` `tenantView`.
-5. **Portal spec additive fixes** (my tags only, then regenerate portalgen): 422
-   `under_age` (submitKycPerson), 409 `level1_required` (submitKycCompany), 409
-   `liveness_unavailable` / `liveness_passed` / `liveness_completed`, 409
-   `inquiry_unavailable` (lookupPostalCode), 409 `commitment_signed`, 503
-   `otp_unavailable`, 409 `too_many_documents`, 409 `gateway_unavailable` (createPayment);
-   note that `KycState.status` stays `verified` during a level-2 review (the review step is
-   `waiting`).
-6. **Tests still to write**: portal handler tests through the shared harness
-   (`internal/portalapi/harness_test.go`; prefix helpers `kyc`/`wallet`), including
-   cross-tenant 404 for documentId, livenessId, paymentId, invoiceId; kycadmin route tests
-   (inject `iam.WithAdmin` like msgadmin's test).
-
-## Gotchas
-
-- The payments migration also changes billing's ledger: `ledger_transactions.kind` accepts
-  `topup_online` and a partial unique index covers its refs. Its Down fails once online
-  top-ups exist (append-only ledger). `PGLedger.Credit` still rejects `topup_online`; use
-  `CreditOnline`.
-- `tenant_kyc_documents` allows only JPEG/PNG/PDF and `uploaded_by` is NOT NULL: pass the
-  customer user id. Liveness recordings (webm/mp4) live in `kyc_liveness_sessions.media`.
-- `tenants` has `CHECK (status <> 'active' OR kyc_status = 'verified')`: a verified tenant
-  never goes back to `pending`/`checking`, so company checks and level-2 reviews of a
-  verified account keep `kyc_status = verified` and show progress in the steps only.
-- Company level 1 = the representative's person check (as the brief says); the company
-  check needs level 1 and is part of level 2. A dissolved company is rejected
-  (`company_inactive`) without revoking the representative's level 1.
-- In `ProcessAPI` (portal harness) River workers do not run: drive checks with
-  `KYC().KYC.RunCheck(ctx, subjectID, false)` (subject ids: `kyc_subjects` where
-  `status = 'checking'`) and payments with `Payments.Verify` / `Reconcile`.
-- The fake gateway page uses plain GET links (the gate's CSRF check applies to non-GET
-  requests that carry a session cookie); it must be mounted only in dev/test.
-- `kyc.State.Address` comes from the postal inquiry; the person must exist before
-  `SubmitReview` at level 0; admin approval without a registry name needs `LegalName`.
-- Invoice seller is a placeholder (`Party{Name: "تکما پیامک"}`) until the company's legal
-  data is in settings; `invoices.tax_id` (Moadian) is reserved, not filled.
+Show reasons as fixed Persian texts by code (the portal has the same list; `kyc.Reason.Text()`
+in Go has the customer wording). `KycCase.history` holds audit entries of the account's KYC.
+Core's `reviewTenantKyc` still works (admin-uploaded documents → level 2) and is the way
+to revoke a verified account.
 
 ## Dev scenarios (`KYC_PROVIDER=fake`)
 
 Valid sample national codes: `0012345679`, `0023456787`, `0034567895`, `0045678901`,
-`1234567891`, `0087654326`, `0065432101`, `0098765434`. Sample company ids (last digit =
-check digit): `10100000141` (active), `10100000160` (dissolved), `10100000249`
+`1234567891`, `0087654326`, `0065432101`, `0098765434`. Company ids (last digit = check
+digit): `10100000141` (active, signatory), `10100000160` (dissolved), `10100000249`
 (liquidating), `10100000118` (not registered), `10100000137` (not a signatory).
 
 | Input | Result |
 |---|---|
-| any valid code, birth day not listed below, postal not starting with 0 | level 1 verified, Persian name and address from the simulator |
-| birth day 13 (or owner mobile ending 9999) | Shahkar mismatch → `pending` (`shahkar_mismatch`), manual path |
-| birth day 14 | `rejected` (`deceased`) |
-| birth day 15 | provider timeout on every try → after 6 attempts `pending` (`provider_unavailable`) |
-| birth day 16 | timeout on the first try only, then verified (retry visible) |
-| birth day 17 | `rejected` (`identity_mismatch`) |
-| birth day 18 | `rejected` (`invalid_national_code`) |
-| birth date under 18 years | 422 `under_age` before any inquiry |
-| postal code starting with 0 | `rejected` (`postal_invalid`); lookup → 422 `postal_invalid` |
-| company id ending 0 / 9 | company `rejected` (`company_inactive`) |
-| company id ending 8 | company `rejected` (`company_not_found`) |
-| company id ending 7 | representative not a signatory → gazette + introduction letter + review (two admins) |
-| liveness, birth day 19 | liveness fails → documents + review |
-| liveness, any other upload | passes; with the commitment signed → level 2 |
+| birth day not below, postal not starting with 0 | level 1, Persian name and address from the simulator |
+| birth day 13, or the owner's mobile ends in 9999 | Shahkar mismatch → `pending` (`shahkar_mismatch`), manual path |
+| birth day 14 / 17 / 18 | `rejected`: `deceased` / `identity_mismatch` / `invalid_national_code` |
+| birth day 15 | timeout on every try → after 6 attempts (≈25 min) `pending` (`provider_unavailable`) |
+| birth day 16 | timeout on the first try only (retry visible) |
+| birth date under 18 | 422 `under_age`, nothing queried |
+| postal code starting with 0 | `rejected` (`postal_invalid`) |
+| company id ending 0 / 9 / 8 / 7 | dissolved / liquidating (`company_inactive`) / `company_not_found` / not a signatory (gazette + letter + two admins) |
+| liveness, birth day 19 | fails → documents + review; any other upload passes |
 
-Simulated costs (rial, Jibit prices): registry 45,000, Shahkar 12,000, company 50,000,
-signatory 50,000, IBAN 20,000, liveness 200,000, postal 0.
+`PAYMENT_GATEWAY=fake`: the page at `/portal/v1/_fake/gateway/{token}` offers success,
+cancel, error and a 2-minute delayed settlement, then redirects to
+`<PORTAL_PUBLIC_URL>/wallet/payments/{id}/return?status=ok|canceled|failed`; cmd/worker's
+reconciliation settles delayed or abandoned-tab payments and expires unpaid ones after 30
+minutes. In the API process (no workers) tests drive checks with
+`App.KYC().KYC.RunCheck(ctx, subjectID, false)`.
 
-`PAYMENT_GATEWAY=fake`: the page offers success, cancel, error and a 2-minute delayed
-settlement; reconciliation (cmd/worker) settles delayed and abandoned-tab payments and
-expires unpaid ones after 30 minutes.
+## Deferred (not built)
+
+- Real inquiry adapters (jibit, zibal) and PSPs (zibal, vandar): sprint 6.
+- Invoice seller data (placeholder «تکما پیامک») and the Moadian tax id (`invoices.tax_id`)
+  until settings hold the company's legal data.
+- A settings key for "no automatic activation at level 1" (`kyc.Options.NoAutoActivate`
+  exists; settings are core's).
+- `kyc_checks.raw_enc` is purged after 90 days but the fakes record no raw answers.
+- A dissolved company is rejected without revoking the representative's level 1 (admins
+  revoke with core's reviewTenantKyc).
+- Documents and liveness recordings stay `bytea` until `platform/blobstore`.
+
+## Gotchas
+
+- The payments migration also changes billing's ledger (`ledger_transactions.kind` accepts
+  `topup_online`, partial unique index on its refs); its Down fails once online top-ups
+  exist. `PGLedger.Credit` still rejects that kind; online credits use `CreditOnline`.
+- `tenants` keeps `CHECK (status <> 'active' OR kyc_status = 'verified')`: company checks
+  and level-2 reviews of a verified account keep `kyc_status = verified`; progress shows in
+  the steps.
+- A commitment challenge locked by wrong codes answers 429 `too_many_attempts`
+  (`*notify.RateLimitError`).
