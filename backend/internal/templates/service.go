@@ -73,6 +73,10 @@ type Record struct {
 type Service struct {
 	pool  *pgxpool.Pool
 	clock clock.Clock
+	// OnDecided, when set, runs inside the transaction that approves or
+	// rejects a template (after the audit entry), e.g. to notify the
+	// customer. An error rolls the decision back.
+	OnDecided func(ctx context.Context, tx pgx.Tx, r Record) error
 }
 
 var (
@@ -262,8 +266,15 @@ func (s *Service) Decide(ctx context.Context, id string, approve bool, note, rev
 		if out, err = s.GetRecord(ctx, tx, id); err != nil {
 			return err
 		}
-		return audit.Record(ctx, tx, now, audit.Entry{Action: "template." + map[bool]string{true: "approve", false: "reject"}[approve],
-			EntityType: "template", EntityID: id, Before: map[string]any{"status": before.Status}, After: map[string]any{"status": status, "note": note}})
+		if err := audit.Record(ctx, tx, now, audit.Entry{Action: "template." + map[bool]string{true: "approve", false: "reject"}[approve],
+			EntityType: "template", EntityID: id, Before: map[string]any{"status": before.Status}, After: map[string]any{"status": status, "note": note},
+			TenantID: out.TenantID}); err != nil {
+			return err
+		}
+		if s.OnDecided != nil {
+			return s.OnDecided(ctx, tx, out)
+		}
+		return nil
 	})
 	return out, err
 }
