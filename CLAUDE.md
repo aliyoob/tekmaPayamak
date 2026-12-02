@@ -164,7 +164,8 @@ shapes are fixed by the `settings.Key*` constants.
   rows first (a `tenants` / `provider_accounts` row before a wallet, message, cost or
   webhook endpoint that points at it).
 - IDs: UUIDv7 (`platform/ids`). Money: `money.Rial` (int64 rial) — never floats.
-  Times: `timestamptz`, UTC in Go (`platform/clock`). Jalali only at edges
+  Times: `timestamptz`, UTC in Go (`platform/clock`; pools from `db.Open` / `dbtest.New`
+  scan `timestamptz` as UTC, so API output never depends on the host's zone). Jalali only at edges
   (`platform/jalali`; `jalali.Tehran()` is fixed +03:30 since 2022-09-21 whatever the host
   tzdata says; `Parse` is strict, years 1300–1500).
 - **Phones:** SMS recipients are canonical `989XXXXXXXXX` via `msisdn.Normalize` (mobile only;
@@ -222,7 +223,9 @@ shapes are fixed by the `settings.Key*` constants.
   pool is capped at 4 connections, `TEST_DB_MAX_CONNS` overrides).
   `make test` / `make check` unset `TEST_DATABASE_URL` (unit only);
   `make test-integration` runs everything. Use `providers/fake` and fakes of contract
-  interfaces.
+  interfaces. `internal/systemtest` is the full-system test: `cmd/api`, `cmd/worker` and
+  `cmd/smpp-gateway` wiring in one process with pishgamsim and smscsim, driven through
+  the Admin and Public APIs; extend it when a change crosses modules or processes.
 - **Definition of done:** `make check` passes (gofmt, vet, unit tests) and
   `TEST_DATABASE_URL=postgres://localhost:5432/postgres?sslmode=disable make test-integration`
   passes.

@@ -114,5 +114,92 @@ admin).
 - `make run-pishgamsim` / `make run-smscsim` started on the integrator block (8484, 8485,
   control 8486), answered, and were stopped.
 
+## Full-system test (`backend/internal/systemtest`)
+
+### خلاصه (فارسی)
+
+یک تست سرتاسری خودکار برای کل سامانه اضافه شد (`TestFullSystem`). این تست سیم‌کشی واقعی هر سه
+باینری (`cmd/api` با هر دو router، `cmd/worker` و `cmd/smpp-gateway`) را در یک پروسه روی یک دیتابیس
+بالا می‌آورد، شبیه‌ساز پیشگام رایان (pishgamsim) و شبیه‌ساز SMSC (smscsim) را کنارش اجرا می‌کند و
+مثل یک اپراتور واقعی فقط از راه Admin API و مثل یک مشتری فقط از راه Public API کار می‌کند. هیچ
+درخواستی به پیشگام رایان واقعی یا SMSC واقعی نمی‌رود. تست بدون `TEST_DATABASE_URL` رد می‌شود و
+با `make test-integration` اجرا می‌شود (حدود یک دقیقه).
+
+این تست سه اشکال واقعی پیدا کرد که رفع شد:
+
+۱. **قیمت در sandbox:** ارسال با کلید `sk_test_` قیمت واقعی را برمی‌گرداند (مثلاً `totalPrice: 1140`)،
+   در حالی که قرارداد API عمومی می‌گوید قیمت‌های sandbox صفر است. حالا قیمت و هزینه پیام‌های
+   sandbox صفر ذخیره و گزارش می‌شود.
+۲. **شمارش `recipients`:** در `GET /v1/message-requests/{id}` و `GET /admin/v1/message-requests/{id}`
+   عدد `recipients` گیرندگان ردشده را هم می‌شمرد؛ قرارداد می‌گوید «پیام‌های ساخته‌شده». حالا
+   `recipients` تعداد پیام‌های ساخته‌شده است و `rejected` جداگانه می‌آید.
+۳. **منطقه زمانی:** زمان‌هایی که ماژول‌های پیام‌رسانی از دیتابیس می‌خواندند با منطقه زمانی سرور
+   (`+03:30` روی سرور تهران) برمی‌گشت و زمان‌های core با `Z`؛ یعنی خروجی API به تنظیم سرور بستگی
+   داشت. حالا هر pool (`db.Open` و `dbtest.New`) مقدارهای `timestamptz` را به UTC می‌خواند.
+   این‌ها همان یافته‌های ۱ و ۲ پنل ادمین در `docs/handoff/admin.md` بودند.
+
+### What it drives
+
+Operator, Admin API only (after the first super admin, which `cmd/api create-admin` makes
+with a service call):
+
+- password + TOTP login (enrollment), `password_change_required` on core and mounted
+  routes before the forced password change, `csrf_failed` without the token;
+- a finance admin created by root (four-eyes: it may not approve its own top-up, root does);
+  RBAC (finance may not create provider accounts);
+- tenant → KYC document upload → approval (activates it); tax rate + default price list;
+  top-up (Idempotency-Key) approved by the other admin;
+- provider accounts: `pishgamrayan_ws` on pishgamsim (allowlisted `baseUrl`, a
+  non-allowlisted one → 422 `base_url_not_allowed`, live `check` through the sim) and
+  `smpp` on smscsim (`check` in cmd/api → 409 `gateway_only`); four lines (service+inbound
+  and otp on PishgamRayan, service+inbound and advertising on SMPP); an OTP template
+  approved and mapped to the sim's otpId 1026; live and sandbox API keys; a webhook
+  endpoint; our global blacklist.
+
+Customer, Public API only:
+
+- broadcast on PishgamRayan with intake rejections (duplicate, invalid, blacklisted),
+  Idempotency-Key replay and reuse (422); a two-part UCS-2 broadcast over SMPP; P2P;
+  OTP by template from the default OTP line; a sandbox send (free, never reaches the SMSC);
+- outcomes scripted in the simulators: delivered, provider blacklist → REJECTED_BLACKLIST,
+  undelivered, filtered text → REJECTED_INVALID at submit, `ESME_RINVDSTADR` →
+  REJECTED_INVALID, `UNDELIV` receipt; DLRs polled from PishgamRayan (with the intermediate
+  SENT_TO_OPERATOR) and pushed over the SMPP bind;
+- inbound polled from pishgamsim and an SMPP MO «لغو11» → opt-out; the next advertising
+  send rejects the number (`opted_out`), is scheduled, canceled, its hold released;
+- a lost answer (504 after the Send) → AMBIGUOUS, money held, resolved `failed` by the
+  operator (event names the operator; a second resolution → 409);
+- an admin SMPP rebind, then a send over the new bind; suspended tenant → 403
+  `tenant_inactive`; disabled SMPP account → 422 `no_route` and the gateway unbinds.
+
+Checked: final status of every message, timelines (sources `submit`, `dlr.poll`,
+`dlr.push`, `operator`), every hold's captured/released amounts and closure, wallet
+(public and admin), ledger entries, double entry per transaction and the revenue / VAT /
+levy split from the books, request and message views in both APIs (UTC times), admin
+inbound / opt-out / ambiguous / circuits / blacklist / SMPP bind views and audit log,
+what reached each simulator (calls, otpId, credit spent, segments and UDH, receipts, MO),
+signed webhooks (no internal statuses, sandbox flag, delivery list, replay with the same
+`webhook-id`).
+
+Test-only tuning: `dlr.PollInterval` 1s, DLR schedules starting at 2s / 1s, inbound poll
+2s (set before `app.New`); pishgamsim's progression reaches the final status after 6s.
+Pools: api 5, worker 8, gateway 5 connections. `SYSTEMTEST_LOG=1` streams the logs; on
+failure the tail is printed.
+
+### Bugs found and fixed
+
+| # | Bug | Fix |
+|---|---|---|
+| B1 | Sandbox sends reported and stored real prices (`totalPrice`, `messages[].price`, `GET /v1/messages/{id}.price`) although the public spec says sandbox prices are 0. | `messaging` intake zeroes the charge and cost of sandbox messages after quoting; `flowtest` `TestSandbox` and the publicapi e2e test assert it. |
+| B2 | `recipients` on public and admin message requests counted rejected recipients (spec: "Messages created"). | `messaging.Request.Created()` (= recipients − rejected) used by `publicapi` and `msgadmin`; asserted by the publicapi e2e test and the system test. |
+| B3 | Times read from PostgreSQL were in the host's zone (`+03:30` on a Tehran host) in messaging's admin and public responses, while core answered UTC. | `db.UTCTimes` (registered by `db.Open` and `dbtest.New`) scans `timestamptz` and arrays of it as UTC; `platform/db` `TestTimesScanInUTC`. |
+
+Open from the admin findings (messaging): invalid-regex content rule without `errors[]`;
+messaging list query parameters not validated (`status=BOGUS`, `limit=500`).
+
+Verification: `make check` and
+`TEST_DATABASE_URL=postgres://localhost:5432/postgres?sslmode=disable make test-integration`
+green; `TestFullSystem` passed 3 runs in a row (about 50s each) and once with `-race`.
+
 The per-session pick-up notes written before the parallel phase are in git history; their
 rules live in `CLAUDE.md` and ADR 0001.
