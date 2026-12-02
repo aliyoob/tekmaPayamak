@@ -34,7 +34,7 @@ admin).
 |---|---|---|
 | C1 | Post-merge FKs: `tenants.price_list_id`, `sender_lines.tenant_id`, `templates.tenant_id`, `template_provider_refs.provider_account_id`, `topups`/`adjustments`/`wallets`/`holds`/`ledger_transactions.tenant_id`, `provider_costs.provider_account_id` | **Done** — `migrations/20261202120000_foundation_crossmodule_fks.sql` (also `ledger_entries.tenant_id`, `refunds.tenant_id`), checked by `platform/migrate` `TestCrossModuleForeignKeys`. |
 | C1b | `sender_lines.provider_account_ids` (`uuid[]`): FK integrity needs a join table | **Deferred** — the ordered array is the routing preference list; core already rejects unknown account ids on write (422) and accounts are never hard-deleted. A `sender_line_accounts(line_id, account_id, position)` table is worth it only if accounts ever become deletable. |
-| C2 | Trusted proxy config (`ADMIN_TRUSTED_PROXIES`) so `adminapi.clientIP` can use `X-Forwarded-For` | **Deferred** — nothing is deployed behind a proxy yet; it needs a config field, rightmost-untrusted XFF parsing and changes in `adminapi` and `publicapi` (with M6). Recorded as a blocker for any proxied deployment in `CLAUDE.md` and ADR 0001 §18. |
+| C2 | Trusted proxy config (`ADMIN_TRUSTED_PROXIES`) so `adminapi.clientIP` can use `X-Forwarded-For` | **Done (review fixes)** — `Cfg.AdminTrustedProxies`, `httpx.ClientIP` (rightmost untrusted entry), used by `adminapi`; see "Review fixes". |
 | C3 | Out-of-band temporary passwords need `internal/notify` | **Deferred** — `notify` has no owner yet (sprint 5+); temporary passwords stay one-time in the API response. |
 | C4 | `platform/blobstore` only if files should leave Postgres | **Deferred (not needed)** — KYC documents and receipts (≤ 10 MiB, `bytea`) are fine at current volume; revisit with storage growth or backups size. |
 
@@ -47,7 +47,7 @@ admin).
 | M3 | `RecordCircuit` on an unknown account returns `ErrNotFound`; routing ignores it | **No change needed** — with `routing_circuits.account_id → provider_accounts` an unknown account cannot get a breaker row either. |
 | M4 | Post-merge FKs: `message_requests` (tenant, api key, line, template), `messages` (tenant, account), `dlr_polls` (message CASCADE, account), `inbound_messages` (account, tenant), `optouts`, `webhook_endpoints`, `routing_circuits` | **Done** — all of them, plus `webhook_deliveries.tenant_id`, `routing_rules.tenant_id`, `tenant_daily_usage`/`tenant_send_pacing` (CASCADE) and `inbound_cursors.account_id` (CASCADE). |
 | M5 | `adminapi` must mount `AdminMounts()` inside the session middleware (`iam.WithAdmin`) | **Done by core** — `adminapi/router.go` mounts other modules' routes behind session, password-change, CSRF and audit context. |
-| M6 | Trusted proxies for the Public API (`PUBLIC_TRUSTED_PROXIES`) | **Deferred** — together with C2. |
+| M6 | Trusted proxies for the Public API (`PUBLIC_TRUSTED_PROXIES`) | **Done (review fixes)** — `Cfg.PublicTrustedProxies`, used by `publicapi` authentication (key IP allowlists). |
 | M7 | Adapters set `StatusUpdate.MessageID` and `InboundMessage.AccountID` | **Done** — SMPP always sets both; the PishgamRayan adapter echoes `DLRQuery.MessageID` and sets `AccountID` on every pulled MO. |
 | M8 | `messaging.yaml` / `api/public/openapi.yaml` ready for orval | **In progress this round** (admin pass, see A7). |
 
@@ -100,7 +100,6 @@ admin).
 - **Dev databases.** `tekma_msg_dev` holds a message and a request created through devcore
   (tenant ids not in `tenants`): `make migrate` fails on the FK migration there; drop and
   recreate it. `tekma_core_dev` has no orphans.
-- **Trusted proxies** (C2/M6) before any deployment behind a reverse proxy.
 - `cmd/smpp-gateway` → `a.Cfg.GatewayMetricsAddr` (S1).
 
 ## Verification (this round)
@@ -203,3 +202,54 @@ green; `TestFullSystem` passed 3 runs in a row (about 50s each) and once with `-
 
 The per-session pick-up notes written before the parallel phase are in git history; their
 rules live in `CLAUDE.md` and ADR 0001.
+
+## Review fixes
+
+### خلاصه (فارسی)
+
+یک بازبینی امنیتی و عملیاتی پس از merge، ۱۷ یافته داشت که همه رفع شدند و تست رگرسیون دارند:
+
+- **قاعده چهارچشم** حالا دوطرفه است: سازنده حساب یا بازنشانی‌کننده رمز یک ادمین، و دو ادمینی که یک نفر
+  صادرشان کرده (حتی از راه زنجیره)، نمی‌توانند درخواست شارژ/اصلاح یکدیگر را تأیید کنند. ادمین مستقل با
+  `cmd/api create-admin` ساخته می‌شود.
+- **ورود ادمین پشت proxy پنل:** `ADMIN_TRUSTED_PROXIES` و `PUBLIC_TRUSTED_PROXIES` اضافه شدند و
+  محدودیت هر IP دیگر هیچ‌وقت ادمینی را که خطا نکرده قفل نمی‌کند. قفل حساب فقط از پایگاه داده خوانده
+  می‌شود، پس `reset-admin-password` بلافاصله قفل را باز می‌کند. حدس رمز فعلی در «تغییر رمز» هم شمرده
+  می‌شود و پس از ۵ بار حساب قفل و نشست‌ها باطل می‌شوند.
+- **ممیزی:** همه عملیات تغییر‌دهنده messaging، وب‌هوک‌ها، مسیریابی و rebind SMPP در `audit_logs` با
+  عامل ثبت می‌شوند؛ شماره تلفن در مسیر درخواست‌ها در log پوشانده می‌شود.
+- **ارسال:** پیام‌های صف‌شده مشتری تعلیق‌شده ارسال و کسر نمی‌شوند (FAILED، رزرو آزاد)؛ OTP نامشخص
+  (AMBIGUOUS) فوراً از مسیر دیگر می‌رود؛ کلید مدارشکن قابلیت برای OTP متنی درست شد؛ پیام‌های حساب
+  غیرفعال‌شده ظرف یک دقیقه به حساب بعدی می‌روند؛ هنگام خاموش شدن، کار ارسال پیش از فراخوانی بعدی
+  متوقف می‌شود؛ `maxQps` اعمال و تغییر `maxConcurrency` بدون راه‌اندازی مجدد اعمال می‌شود.
+- **API عمومی:** کلید sandbox فقط ترافیک sandbox را می‌بیند و لغو می‌کند و پیام دریافتی نمی‌بیند.
+- **پنل:** مقصد `ADMIN_API_ORIGIN` هنگام اجرا خوانده می‌شود (route handler به‌جای rewrite)، build
+  پیش‌فرض حالت واقعی است و build آزمایشی بدون `ALLOW_MOCK_BUILD=1` رد می‌شود؛ مهلت proxy ۷۰ ثانیه.
+- **پیکربندی:** `TEKMA_ENV` اجباری شد و محیط مؤثر هنگام شروع log می‌شود.
+
+### Findings and fixes
+
+| Finding | Fix | Tests |
+|---|---|---|
+| Four-eyes one-directional | `iam.CredentialLinkBetween`: same admin, either issued the other (create/reset), common issuer, also transitively (recursive CTE on `admin_credential_issuers`); `adminapi.fourEyes` names the link in `detail`; `core.yaml` texts | `adminapi.TestFourEyesIndependence`, `TestTopupsAndAdjustments`, systemtest (root refused, CLI approver approves) |
+| Per-IP login limiter global behind the panel proxy (×2) | `ADMIN_TRUSTED_PROXIES` / `PUBLIC_TRUSTED_PROXIES` (`platform/config`), `httpx.ClientIP`; `iam.ipGate` refuses an IP over its budget only for identifiers that failed recently (DB `failed_logins` for accounts) | `TestLoginThrottleBehindOneAddress`, `TestTrustedProxyClientIP`, `httpx.TestClientIP`, `publicapi.TestAuthenticateClientIP`, config tests |
+| Break-glass reset did not unlock | DB is the source of truth for accounts; the in-memory identifier limiter only covers unknown identifiers | `TestBreakGlassResetUnlocks` (reset by a second `iam.Service`, like the CLI), `TestLoginLockoutAndRateLimit` |
+| ChangePassword unthrottled | wrong current password → `recordFailure`; at `MaxFailedLogins` lock + revoke all sessions + 429 | `TestChangePasswordIsThrottled` |
+| Mounted admin mutations unaudited | `audit.Record` in the same tx: msgadmin (blacklist, opt-outs, content/routing rules, circuit reset), `messaging.CancelRequest`/`ResolveAmbiguous`, webhooks (create/update/delete/rotate/replay, now transactional), `smpp.PGStore.RequestRebind`; Public API sets an `api_key` actor | `msgadmin.TestAdminEndpoints` (15 actions, actor, no secret), `publicapi.TestEndToEnd` (cancel actor), systemtest (rebind) |
+| Phone numbers in access logs | `httpx.LogPath` masks path segments with ≥ 8 digits (UUIDs kept) in AccessLog, Recoverer, WriteError, DecodeJSON | `TestLogPath`, `TestAccessLogMasksPhoneNumbers` |
+| Sandbox keys act on live traffic | `MessageFilter.Live`, `CancelRequestFor`, live check on get message/request, empty inbound for test keys; public spec text | `publicapi.TestEndToEnd` |
+| Suspended tenant's queued traffic sent | `claim` (and the sandbox worker) load the tenant in the claim tx; `!CanSend()` → FAILED `messaging.tenant_inactive`, hold released; `resend` of AMBIGUOUS refused 409 `tenant_inactive` | `flowtest.TestSuspendedTenantTrafficIsNotSubmitted` |
+| OTP AMBIGUOUS parked | `decideAmbiguous`: OTP fails over (refs kept in the timeline); no route left → AMBIGUOUS (never FAILED), DLR poll scheduled | `decide_test`, `flowtest.TestOTPAmbiguousFailsOver` |
+| Capability breaker key mismatch | `routing.candidateKind` (template send without ref = broadcast); `failBeforeSubmit` uses `shape()` | `routing.TestCandidateKind`, `flowtest.TestRenderedOTPCapabilityBreaker` |
+| Disabled account strands messages | `messaging.reroute` job (`control`, unique per account): reconciler on removal + sweep for every inactive account with waiting messages; batches until done, keeps scheduled times, deletes the queue's leftover jobs | `flowtest.TestDisabledAccountReroutedAtOnce`, `TestReconciler` |
+| Soft stop cuts multi-call jobs | `App.ShuttingDown()`; submit worker snoozes before each further chunk | `flowtest.TestSubmitStopsBetweenChunksOnShutdown`, app shutdown test |
+| `maxQps` ignored, `maxConcurrency` edits ignored | per-account `rate.Limiter` before each call (`messaging/qps.go`); `jobs.SubmitWorkers` shared by reconciler and binder; `App.EnsureQueue` resizes | `TestQPSLimiters`, `TestSubmitWorkers`, app resize test |
+| Panel origin fixed at build; mock default build | `src/app/admin/v1/[...path]/route.ts` + `src/server/admin-proxy.ts` (origin per request, streamed body, Set-Cookie, XFF); build defaults to real, mock build needs `ALLOW_MOCK_BUILD=1` (`pnpm build:mock`) | `admin-proxy.test.ts`, `api-mode.test.ts`; `next start` smoke test with a runtime origin |
+| Proxy timeout below check budget | proxy timeout 70s (`ADMIN_API_TIMEOUT_MS`) > WriteTimeout 60s > `checkTimeout` 45s (documented in `check.go`) | proxy timeout test |
+| Unset `TEKMA_ENV` = dev | required by `config.Load`/`Validate`; `app.New` logs the environment (and warns in dev/test) | config tests |
+
+Deployment notes: set `TEKMA_ENV`; list the admin panel's Next server and its TLS proxy in
+`ADMIN_TRUSTED_PROXIES` (the TLS proxy must append the client to `X-Forwarded-For`), the
+Public API's load balancer in `PUBLIC_TRUSTED_PROXIES`; set `ADMIN_API_ORIGIN` at runtime for
+`next start`; provision the second approver with `cmd/api create-admin`.
+

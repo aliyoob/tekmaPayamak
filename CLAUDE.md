@@ -44,11 +44,7 @@ Everyone may add Go dependencies (`go.mod`/`go.sum` conflicts are resolved at me
 `go mod tidy`) and write their own `docs/handoff/<session>.md`.
 
 Open follow-ups the integrator tracks (details in `docs/handoff/integrator.md`):
-**trusted proxies** — the Admin and Public APIs take the client IP from the TCP peer and
-ignore `X-Forwarded-For`, so login throttles, audit IPs and API key IP allowlists see the
-proxy's address behind a reverse proxy; a config field (`ADMIN_TRUSTED_PROXIES` /
-`PUBLIC_TRUSTED_PROXIES` in `platform/config`) must land before any deployment behind
-one. **devcore** — `internal/messaging/devcore` (Postgres stand-ins of the core
+**devcore** — `internal/messaging/devcore` (Postgres stand-ins of the core
 contracts in `devcore_*` tables) is test-only: wiring uses the real core modules in
 every environment, and messaging's flow tests and ledger suite still run on it; its
 `Create*` helpers also insert inert shadow rows into the real core tables so the
@@ -188,7 +184,26 @@ shapes are fixed by the `settings.Key*` constants.
   (`settings.Reader`).
 - **Sandbox:** `sk_test_` keys (`APIKeyPrincipal.Live == false`) never reach a real
   provider in any environment: messaging simulates the outcome in-process (as the fake
-  would), never holds or charges the wallet and does not count them against limits.
+  would), never holds or charges the wallet and does not count them against limits. A
+  key reads, lists and cancels only the traffic of its own mode (`MessageFilter.Live`,
+  `CancelRequestFor`); a sandbox key's inbound list is empty.
+- **Environment and client IP:** `TEKMA_ENV` is required (no default; every binary logs
+  it at startup). The client IP is `httpx.ClientIP(r, trusted)`: the TCP peer, or the
+  rightmost untrusted `X-Forwarded-For` entry when the peer is listed in
+  `ADMIN_TRUSTED_PROXIES` / `PUBLIC_TRUSTED_PROXIES` (`Cfg.AdminTrustedProxies` /
+  `PublicTrustedProxies`). The admin panel always proxies `/admin/v1` (its Next server, at
+  request time from `ADMIN_API_ORIGIN`), so deployments list it and the TLS proxy in front.
+  Request paths are logged through `httpx.LogPath` (phone numbers in paths masked).
+- **Audit:** every admin mutation writes `audit.Record` in the transaction that makes the
+  change (actor from ctx, set by the Admin API gate for mounted routes too; the Public API
+  sets an `api_key` actor). Mounted modules record their own entries (messaging lists,
+  rules, circuits, cancel/resolve; webhooks; SMPP rebind).
+- **Four-eyes** (`iam.CredentialLinkBetween`): the decider of a top-up/adjustment must be
+  independent of the requester — neither issued the other's credentials (createAdmin,
+  resetAdminPassword) nor did one admin issue both, also through chains. CLI-created admins
+  have no issuer. Login throttling: the database (`failed_logins`, `locked_until`) is the
+  source of truth for existing accounts; the in-memory counters only cover unknown
+  identifiers and per-IP failures, which never block an account without failures.
 - **Jobs:** River on Postgres (`platform/jobs`). Enqueue with `InsertTx` inside the business
   transaction (this is our outbox). `a.Jobs` is insert-only in every process and safe to
   capture during wiring.
@@ -200,7 +215,11 @@ shapes are fixed by the `settings.Key*` constants.
   - Submit queues are per provider account (`jobs.SubmitQueue(id)`); OTP and bulk share one
     and are ordered by `jobs.Priority*` (OTP = 1). Accounts created/disabled at runtime:
     `a.EnsureQueue` / `a.RemoveQueue` (bounded ctx; a timed-out remove is finished by the
-    next call) from messaging's reconciler.
+    next call) from messaging's reconciler, sized by `jobs.SubmitWorkers(MaxConcurrency)`
+    (`EnsureQueue` resizes a queue whose size changed). A disabled or deleted account's
+    waiting messages are rerouted at once (`messaging.reroute` job on `control`, from the
+    reconciler and the minute sweep). `MaxQPS` paces provider calls per account in the
+    process that works its queue.
   - **Per-process loops** (the reconciler; eager SMPP binds in the gateway) use
     `a.AddBackground(name, fn)`, registered unconditionally: they run in `cmd/worker` and
     `cmd/smpp-gateway` once workers start (never in `cmd/api`), get a ctx cancelled at
@@ -209,6 +228,8 @@ shapes are fixed by the `settings.Key*` constants.
   - `cmd/worker` is the River leader and must run alongside `cmd/smpp-gateway`.
   - Shutdown: after SIGTERM running jobs get `WORKER_SOFT_STOP_TIMEOUT` (45s, must exceed
     `PROVIDER_HTTP_TIMEOUT` 30s) before their context is cancelled; jobs must honour ctx.
+    That covers one provider call: a job making several checks `a.ShuttingDown()` before
+    each further call and snoozes instead (messaging's submit worker does).
     Close order: background loops → River stop → module closers (`a.OnClose`) → provider
     adapters (`ProviderManager.CloseAll`) → database pool, each bounded; the process
     manager's stop grace must be at least `WORKER_SOFT_STOP_TIMEOUT` + 40s.

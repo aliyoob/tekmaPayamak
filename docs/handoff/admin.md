@@ -144,8 +144,13 @@ Real mode against core: run core's `cmd/api` on 8081 (`make run-api` with the co
 session's `.env`), bootstrap an admin with `go run ./cmd/api create-admin …`, then
 `pnpm dev:real`. Cookies stay first-party because the browser only talks to :3000
 (core sets `tekma_admin_session` with `Path=/admin/v1`, `SameSite=Strict`, which the
-rewrite preserves). In production, build with `NEXT_PUBLIC_API_MODE=real` (it is inlined at
-build time) and set `ADMIN_API_ORIGIN` for the `next start` server.
+proxy preserves). Production: `pnpm build` builds real mode by default (a mock build is
+refused unless `ALLOW_MOCK_BUILD=1`, `pnpm build:mock`); `ADMIN_API_ORIGIN` is read at
+request time by `src/app/admin/v1/[...path]/route.ts` (`src/server/admin-proxy.ts`), so set
+it in the `next start` environment, not at build time (503 `admin_api_not_configured`
+without it). The proxy forwards `X-Forwarded-For`; list this server and the TLS proxy in
+front of it in the backend's `ADMIN_TRUSTED_PROXIES`. Proxy timeout:
+`ADMIN_API_TIMEOUT_MS` (70s, above the Admin API's 60s write timeout).
 
 ## What is built
 

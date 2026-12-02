@@ -102,7 +102,8 @@ Money (refs are per message, so a polled and a pushed DLR can never charge twice
 Submit / routing
 - Same-route retries for transient/rate-limited errors: at most 3 (backoff 10s·2ⁿ, ≤10m,
   `RetryAfter` wins); OTP fails over at once (and retries on the same route only when no other
-  route is left). Ambiguous: no automatic retry unless `Capabilities.Idempotent`.
+  route is left). Ambiguous: no automatic retry unless `Capabilities.Idempotent`; an OTP fails
+  over to the next route (plan §2) and stays AMBIGUOUS only when none is left.
 - Failover candidate order: healthy accounts, then (OTP) accounts without the template ref that
   send the rendered text, then accounts with an open breaker. No candidate left → the error's
   final status (FAILED before a submit started; for a per-recipient rejection the provider's own
@@ -173,7 +174,8 @@ Public / admin API
 - Monthly partitioning of `messages` / `message_events` (plan §7).
 - Moderation queue for `review` content rules (flag only); admin-panel sending (the service
   supports `Source = panel`, no endpoint yet); `smart.send_completed` webhook; voice (501).
-- Per-account `MaxQPS` is not enforced (only `MaxConcurrency` via the queue size).
+- Per-account `MaxQPS` is enforced per process (provider calls per second, `messaging/qps.go`);
+  `MaxConcurrency` sizes the submit queue and an edit resizes it (integrator review fixes).
 - Alerts (notify) for AMBIGUOUS, opened breakers and provider drops are log lines only.
 - Rate limiting and breaker caches are per process (Redis later, ADR 0001 §3).
 - OTP codes are stored in plain text (scrub after final status — follow-up).
