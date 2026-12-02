@@ -3,10 +3,11 @@
 // (payment_fake_sessions), so the portal API process that serves the
 // gateway page and the worker that reconciles see the same payments.
 //
-// The page is /portal/v1/_fake/gateway/{token} (Handler, mounted by the
-// portal API): a Persian bank-style page with the amount in toman and
-// three buttons, «پرداخت موفق», «انصراف» and «خطا» (plus a link for a
-// payment whose settlement the bank delays). Each one records the outcome
+// The page is /portal/v1/_fake/gateway/{token} (Mount, by the portal
+// API): a Persian page in our own neutral wording («درگاه پرداخت آزمایشی
+// تکما», marked «شبیه‌ساز»; it never imitates a real gateway or Shaparak)
+// with the amount in toman and three buttons, «پرداخت موفق», «انصراف» and
+// «خطا» (plus a link for a payment whose settlement the bank delays). Each one records the outcome
 // and redirects the browser to the payment's return URL,
 // <PORTAL_PUBLIC_URL>/wallet/payments/{id}/return?status=ok|canceled|failed,
 // where the portal calls verifyPayment.

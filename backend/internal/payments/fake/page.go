@@ -30,7 +30,7 @@ var pageTmpl = template.Must(template.New("page").Parse(`<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>درگاه پرداخت آزمایشی</title>
+<title>درگاه پرداخت آزمایشی تکما</title>
 <style>
 :root{--bg:#eef2f7;--card:#fff;--ink:#1f2937;--muted:#6b7280;--brand:#0b4f8a;--ok:#15803d;--err:#b91c1c;--gray:#64748b;--line:#e5e7eb}
 @media (prefers-color-scheme:dark){:root{--bg:#0f172a;--card:#1e293b;--ink:#e2e8f0;--muted:#94a3b8;--line:#334155}}
@@ -52,7 +52,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:Vazirmatn,Tahoma
 </style>
 </head>
 <body>
-<div class="bar"><strong>درگاه پرداخت اینترنتی شاپرک</strong><span class="badge">شبیه‌ساز</span></div>
+<div class="bar"><strong>درگاه پرداخت آزمایشی تکما</strong><span class="badge">شبیه‌ساز</span></div>
 <div class="wrap">
 <div class="card">
 <div class="head"><div>پذیرنده: تکما پیامک</div><div class="sub">شارژ کیف پول</div></div>
