@@ -309,7 +309,7 @@ function prepare(account: MockAccount, body: SmsSendRequest): Prepared | Respons
 
 const idempotency = new Map<string, { db: MockDb; hash: string; result: SmsSendResult }>();
 
-function createSend(account: MockAccount, p: Prepared, sandbox: boolean, kind: 'sms' | 'otp' = 'sms'): SmsSendResult {
+function createSend(account: MockAccount, p: Prepared, sandbox: boolean, kind: MessageRequest['kind'] = 'sms'): SmsSendResult {
   const now = Date.now();
   const deferredUntil = p.line.class === 'advertising' ? nextWindowOpen(p.sendAt ?? new Date(now)) : (p.sendAt ?? new Date(now));
   const start = Math.max(deferredUntil.getTime(), now);
@@ -507,7 +507,7 @@ export const messagingHandlers = [
     if (p instanceof Response) return p;
     if (!p.audience.items.length) return problem(422, 'invalid_recipients');
     if (!p.quote.sufficient) return problem(422, 'insufficient_funds');
-    const result = createSend(account, p, sandbox);
+    const result = createSend(account, p, sandbox, input.p2p?.length ? 'p2p' : 'sms');
     idempotency.set(`${account.id}:${key}`, { db, hash, result });
     return json<SmsSendResult>(result, 201);
   }),
