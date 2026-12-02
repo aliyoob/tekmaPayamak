@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"tekmapayamak/internal/iam"
@@ -330,4 +331,34 @@ func linkToken(t *testing.T, body string) string {
 	}
 	tok, _, _ := strings.Cut(rest, "\n")
 	return tok
+}
+
+// failingCreator creates the account in the signup's transaction and then
+// fails, as a later step of signup could.
+type failingCreator struct{ inner TenantCreator }
+
+func (f failingCreator) CreateTx(ctx context.Context, tx pgx.Tx, in tenant.CreateInput) (tenant.Record, error) {
+	if _, err := f.inner.CreateTx(ctx, tx, in); err != nil {
+		return tenant.Record{}, err
+	}
+	return tenant.Record{}, errors.New("boom")
+}
+
+func TestSignupRollsBackTogether(t *testing.T) {
+	e := newTestEnv(t)
+	ctx := context.Background()
+	svc := NewService(Deps{Pool: e.pool, Clock: e.clock, Tenants: failingCreator{inner: tenant.NewService(e.pool, e.clock, settings.NewStore(e.clock))}},
+		Config{})
+	if _, err := svc.Signup(ctx, SignupInput{Mobile: "09121110030", Name: "Rollback", Password: testPassword,
+		AccountType: tenant.TypeIndividual}); err == nil {
+		t.Fatal("signup succeeded")
+	}
+	var users, tenants, audits int
+	if err := e.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM customer_users), (SELECT count(*) FROM tenants),
+		(SELECT count(*) FROM audit_logs WHERE action = 'tenant.create')`).Scan(&users, &tenants, &audits); err != nil {
+		t.Fatal(err)
+	}
+	if users != 0 || tenants != 0 || audits != 0 {
+		t.Fatalf("left %d users, %d accounts, %d audit entries", users, tenants, audits)
+	}
 }

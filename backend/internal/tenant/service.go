@@ -248,30 +248,45 @@ type CreateInput struct {
 	CreatedBy         string
 }
 
-// Create inserts a tenant in pending_kyc / not_submitted.
+// Create inserts a tenant in pending_kyc / not_submitted in its own
+// transaction (see CreateTx).
 func (s *Service) Create(ctx context.Context, in CreateInput) (Record, error) {
-	now := s.now()
-	id := ids.New()
 	var out Record
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO tenants (id, name, type, national_id, contact_name, contact_mobile, contact_email,
-				price_list_id, daily_message_limit, max_tps, refund_undelivered, note, created_by, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)`,
-			id, strings.TrimSpace(in.Name), string(in.Type), nullStr(in.NationalID), nullStr(in.ContactName), in.ContactMobile,
-			nullStr(in.ContactEmail), nullUUID(in.PriceListID), in.DailyMessageLimit, in.MaxTPS, in.RefundUndelivered,
-			nullStr(in.Note), nullUUID(in.CreatedBy), now)
-		if db.IsUniqueViolation(err, "tenants_national_id_key") {
-			return ErrExists
-		}
-		if err != nil {
-			return err
-		}
-		if out, err = s.GetRecord(ctx, tx, id.String()); err != nil {
-			return err
-		}
-		return audit.Record(ctx, tx, now, audit.Entry{Action: "tenant.create", EntityType: "tenant", EntityID: out.ID, After: out})
+		var err error
+		out, err = s.CreateTx(ctx, tx, in)
+		return err
 	})
 	return out, err
+}
+
+// CreateTx inserts a tenant in pending_kyc / not_submitted with tx and
+// audits tenant.create (actor from ctx), so a caller can create the tenant
+// atomically with its own rows (portal signup: user, account, membership,
+// session). ErrExists for a duplicate national id.
+func (s *Service) CreateTx(ctx context.Context, tx pgx.Tx, in CreateInput) (Record, error) {
+	now := s.now()
+	id := ids.New()
+	_, err := tx.Exec(ctx, `INSERT INTO tenants (id, name, type, national_id, contact_name, contact_mobile, contact_email,
+			price_list_id, daily_message_limit, max_tps, refund_undelivered, note, created_by, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)`,
+		id, strings.TrimSpace(in.Name), string(in.Type), nullStr(in.NationalID), nullStr(in.ContactName), in.ContactMobile,
+		nullStr(in.ContactEmail), nullUUID(in.PriceListID), in.DailyMessageLimit, in.MaxTPS, in.RefundUndelivered,
+		nullStr(in.Note), nullUUID(in.CreatedBy), now)
+	if db.IsUniqueViolation(err, "tenants_national_id_key") {
+		return Record{}, ErrExists
+	}
+	if err != nil {
+		return Record{}, err
+	}
+	out, err := s.GetRecord(ctx, tx, id.String())
+	if err != nil {
+		return Record{}, err
+	}
+	if err := audit.Record(ctx, tx, now, audit.Entry{Action: "tenant.create", EntityType: "tenant", EntityID: out.ID, After: out}); err != nil {
+		return Record{}, err
+	}
+	return out, nil
 }
 
 // Optional is a three-state PATCH value: Set false = unchanged; Set with

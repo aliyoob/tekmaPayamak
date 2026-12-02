@@ -56,10 +56,10 @@ func (e *RateLimitError) Error() string {
 	return fmt.Sprintf("customers: too many attempts, retry after %s", e.RetryAfter.Round(time.Second))
 }
 
-// TenantCreator is what signup needs from tenants (tenant.Service).
+// TenantCreator is what signup needs from tenants (tenant.Service): the
+// account is created in the signup's own transaction.
 type TenantCreator interface {
-	Create(ctx context.Context, in tenant.CreateInput) (tenant.Record, error)
-	SetStatus(ctx context.Context, id string, to tenant.Status, reason string) (tenant.Record, error)
+	CreateTx(ctx context.Context, tx pgx.Tx, in tenant.CreateInput) (tenant.Record, error)
 }
 
 // Messenger sends what the identity flows tell people, inside the

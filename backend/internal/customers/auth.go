@@ -79,15 +79,13 @@ func validName(n string, min, max int) (string, bool) {
 }
 
 // Signup creates the user, a customer account in pending_kyc (KYC level 0,
-// contact mobile = the user's) with the user as its owner, and a session.
-// Errors: ErrMobileRegistered, ErrWeakPassword, ErrInvalidMobile,
-// ErrInvalidInput.
+// contact mobile = the user's) with the user as its owner, and a session,
+// in one transaction. Errors: ErrMobileRegistered, ErrWeakPassword,
+// ErrInvalidMobile, ErrInvalidInput.
 //
-// The user row is inserted first and its transaction held open while the
-// tenant is created (tenant.Service.Create commits on its own), so a
-// concurrent signup of the same mobile waits on the user's unique key and
-// fails before creating an account. If the transaction fails after the
-// tenant was created, the orphan tenant is closed.
+// The user row is inserted first, so a concurrent signup of the same
+// mobile waits on the user's unique key and fails without creating an
+// account.
 func (s *Service) Signup(ctx context.Context, in SignupInput) (Session, error) {
 	m, err := msisdn.Normalize(in.Mobile)
 	if err != nil {
@@ -109,16 +107,16 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) (Session, error) {
 	if err := CheckPasswordStrength(in.Password, m); err != nil {
 		return Session{}, err
 	}
+	if s.tenants == nil {
+		return Session{}, errors.New("customers: no tenant service")
+	}
 	hash, err := hashPassword(in.Password)
 	if err != nil {
 		return Session{}, err
 	}
 	now := s.now()
 	uid := ids.New()
-	var (
-		sess   Session
-		record tenant.Record
-	)
+	var sess Session
 	err = db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO customer_users (id, mobile, name, password_hash, created_at, updated_at)
 			VALUES ($1, $2, $3, $4, $5, $5)`, uid, m, name, hash, now)
@@ -128,10 +126,7 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) (Session, error) {
 		if err != nil {
 			return err
 		}
-		if s.tenants == nil {
-			return errors.New("customers: no tenant service")
-		}
-		record, err = s.tenants.Create(asCustomer(ctx, uid.String(), name, ""), tenant.CreateInput{
+		record, err := s.tenants.CreateTx(asCustomer(ctx, uid.String(), name, ""), tx, tenant.CreateInput{
 			Name: accountName, Type: in.AccountType, ContactName: name, ContactMobile: m,
 		})
 		if err != nil {
@@ -153,11 +148,6 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) (Session, error) {
 			After: map[string]any{"name": name, "accountId": record.ID, "accountType": in.AccountType, "role": RoleOwner}})
 	})
 	if err != nil {
-		if record.ID != "" {
-			if _, cerr := s.tenants.SetStatus(context.WithoutCancel(ctx), record.ID, tenant.StatusClosed, "signup failed"); cerr != nil {
-				s.log.ErrorContext(ctx, "closing the account of a failed signup", "tenant_id", record.ID, "err", cerr)
-			}
-		}
 		return Session{}, err
 	}
 	return sess, nil
