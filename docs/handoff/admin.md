@@ -2,6 +2,117 @@
 
 Branch `claude/admin-panel-22dc48`, owns `admin/**` only.
 
+## Integration on `main` (2026-12-02): messaging.yaml + smpp.yaml
+
+### خلاصه (فارسی)
+
+پس از ادغام شاخه‌ها، کلاینت و mockهای MSW از هر سه قرارداد (`core.yaml`، `messaging.yaml`،
+`smpp.yaml`) ساخته می‌شوند و صفحه‌های جای‌نگهدار پیام‌ها با صفحه‌های واقعی جایگزین شدند: جست‌وجوی
+پیام‌ها با فیلتر (گیرنده با ارقام فارسی، وضعیت، مشتری، ارائه‌دهنده، بازه شمسی) و جزئیات پیام با
+تاریخچه وضعیت و کدهای خام ارائه‌دهنده؛ درخواست‌های ارسال با نوار پیشرفت و لغو پیام‌های ارسال‌نشده؛
+صف پیام‌های نامشخص (AMBIGUOUS) با سه تصمیم؛ پیام‌های دریافتی؛ لیست سیاه و انصراف (لغو۱۱)؛ قواعد
+محتوا؛ مسیریابی و مدارشکن‌ها؛ وب‌هوک‌ها (نشانی‌ها با کلید امضای یک‌بارنمایش، ارسال‌ها با ارسال
+دوباره)؛ وضعیت bindهای SMPP و «اتصال دوباره» در صفحه حساب SMPP. داشبورد کارت «پیام‌های نامشخص»
+دارد و صفحه مشتری زبانه‌های «پیام‌ها» و «وب‌هوک‌ها». همه چیز با مجوزها (RBAC) و خطاهای فارسی است.
+پنل در حالت واقعی روی `cmd/api` با پایگاه‌داده تازه (پورت‌های integrator) آزموده شد: ورود، فعال‌سازی
+TOTP، تغییر اجباری رمز، `/auth/me`، فهرست و ایجاد مشتری و همه صفحه‌های تازه از طریق proxy نکست؛
+ناسازگاری‌ای در پنل پیدا نشد. `pnpm lint && pnpm typecheck && pnpm test && pnpm build` سبزند (۱۰۰ تست).
+
+### What changed
+
+- `orval.config.ts`: one output per spec (`src/api/{core,messaging,smpp}`); `pnpm generate`
+  formats all three. Generated faker handlers of the new specs are registered after the
+  stateful ones (`src/mocks/handlers/index.ts`).
+- Pages (all behind `RequirePermission`, actions behind `Can`/`useCan`, server stays the
+  authority):
+  - `/messages` (`messages.read`): filters in the URL (`recipient` normalized from any
+    Persian/Latin form, `status`, `tenantId`, `accountId`, `requestId`, Jalali `from`/`to`).
+    `/messages/[id]`: details, price breakdown (toman, rial in the tooltip), charge state,
+    failover order, timeline (`fromStatus → toStatus`, source label, `rawCode`, `detail`);
+    OTP/template bodies (null) are explained, never shown.
+  - `/message-requests` (+ `[id]`): stacked progress by phase (delivered / in flight /
+    queued / AMBIGUOUS / failed / canceled), flags (sandbox, flagged by a `review` rule,
+    scheduled, canceled), per-status counts linking to the filtered message search, the
+    request's messages, cancel (`messages.manage`, enabled only while ACCEPTED/QUEUED/
+    DEFERRED messages exist; 409 `not_cancelable` mapped).
+  - `/ambiguous`: oldest first, polls every 30 s; resolve dialog (`failed` / `resend` /
+    `sent`, each explained; duplicate warning on resend; optional note ≤ 1000) also on the
+    message page; 409 `not_ambiguous` refreshes the views.
+  - `/inbound`: line/tenant/date filters, `optout` keyword badge, shared lines labelled.
+  - `/blacklist` (tabs: global blacklist, per-tenant opt-outs): exact-number search,
+    add/remove with `moderation.review`; numbers validated and normalized client-side,
+    server `errors[].code = invalid_number` lands on the field.
+  - `/content-rules`: create/edit (PATCH = dirty fields only), inline enable switch,
+    delete; an invalid regex lands on `pattern` both for `errors[]` and for a bare 422.
+  - `/routing`: rules (ordered account picker reused from lines; "any" conditions are
+    omitted on create and sent as `null` on update) and circuit breakers (manual close,
+    polls every 15 s).
+  - `/webhooks` (tabs by permission: endpoints need `tenants.read`, deliveries
+    `messages.read`): create/edit/delete, rotate secret (one-time secret dialog with the
+    Standard Webhooks signing note), deliveries with status filter, expandable payload,
+    replay (`messages.manage`; 409 `endpoint_deleted` mapped). Tenant page tab too.
+  - Provider account page, SMPP accounts: bind table (role, state, since, last error,
+    window/in-flight, counters, last report; stale rows marked; "gateway not reporting"
+    alert for active accounts), polls every 5 s, rebind with confirmation
+    (`providers.manage`, 409 `not_smpp` mapped).
+- Nav: groups «ارسال و دریافت» and «انطباق و محتوا»; `NavItem.anyPermission` for pages
+  whose tabs need different permissions (webhooks).
+- `src/lib/labels-messaging.ts` (Persian labels typed as `Record<Enum, …>` for every
+  messaging/smpp enum, phases, tones) and new problem codes in `src/lib/errors.ts`.
+- Mock backend: `src/mocks/messaging-seed.ts` (deterministic, seeded after the core data
+  so core values do not shift; a second, active SMPP account with tx/rx binds) and
+  stateful handlers `src/mocks/handlers/{messaging,smpp}.ts` with the real error codes.
+- `MockGate` shows a Persian error instead of spinning forever when the MSW service
+  worker cannot start; `next.config.ts` sets `agentRules: false` (`next dev` no longer
+  writes an `AGENTS.md` into `admin/`).
+- Tests: 34 new (messages search/detail/timeline, AMBIGUOUS resolve + `not_ambiguous`,
+  cancel, compliance forms and field errors, content-rule regex errors, routing bodies and
+  circuit reset, webhook create/secret/`invalid_url`/rotate/replay, tab visibility by
+  permission, SMPP binds/stale/rebind, nav RBAC).
+
+### Real-mode verification (cmd/api, fresh database, integrator ports)
+
+`cmd/api` on `ADMIN_ADDR=127.0.0.1:8481` / `PUBLIC_ADDR=127.0.0.1:8480` with a new
+database, `api migrate`, `api create-admin`; the panel with `pnpm dev:real` style
+(`ADMIN_API_ORIGIN=http://127.0.0.1:8481`). Through the Next proxy (curl and the in-app
+browser): login → `totp_enroll` → enroll → verify (cookie `tekma_admin_session`,
+`Path=/admin/v1`, `HttpOnly`, `SameSite=Strict` passes through the rewrite) → 403
+`password_change_required` before the change → `POST /auth/password` 204 → `/auth/me` →
+list tenants → create tenant 201; a mutation without `X-CSRF-Token` → 403 `csrf_failed`.
+Every messaging/smpp list, plus blacklist/opt-out add/remove, content rules, routing rule
+create/PATCH with `null`, circuit reset, webhook create/patch/rotate, SMPP rebind (202 and
+409 `not_smpp`), request cancel and delivery replay from the UI against sandbox traffic
+sent through the Public API. No client/proxy/cookie/CSRF mismatch was found in the panel.
+
+### Backend findings (not fixed here; for messaging / core)
+
+1. **Times not in UTC.** Several messaging admin responses carry the server's local offset
+   instead of UTC (spec: RFC 3339 UTC), e.g. `BlacklistEntry.createdAt`
+   `2026-12-02T03:59:57.58998+03:30`, `Optout.createdAt`, `AdminMessageRequest.createdAt`
+   and `RoutingRule.createdAt` in the PATCH response (the create response is UTC). Looks like
+   `timestamptz` values scanned into `time.Time` and serialized without `.UTC()`. The panel
+   parses both, but clients comparing strings would break.
+2. **`AdminMessageRequest.recipients`** counts the submitted recipients including the
+   rejected ones (5 recipients, 1 `invalid_number`, 4 messages → `recipients: 5,
+   rejected: 1`); the spec says "Messages created". The panel uses the sum of
+   `statusCounts` for progress.
+3. **Invalid regex content rule** → 422 `validation_failed` without `errors[]` (only
+   `detail`); the spec promises `errors[].field = pattern`. The panel maps it anyway.
+4. **Query parameters are not validated** on messaging lists: `status=BOGUS`,
+   `limit=500` (max 200) and `from=2026-12-01` (not a date-time) answer 200 instead of
+   400 `invalid_request`.
+5. (core, minor) A request the browser aborts (navigation) is logged at ERROR as
+   `internal: context canceled` (`/auth/me`).
+6. (confirm) In `TEKMA_ENV=dev` a webhook URL `http://127.0.0.1:9/x` is accepted (http and
+   loopback); the spec only relaxes private/loopback hosts in dev, not `https`.
+
+### Requests
+
+- **messaging / reports:** a stats endpoint (today's sends, delivery rate per provider and
+  operator, queue depth, revenue/cost) for the dashboard traffic section.
+- **messaging:** an admin search by `clientRef` on `/message-requests`, and `tenantName` /
+  account names on list items (the panel resolves names per row, cached).
+
 ## خلاصه (فارسی)
 
 پنل ادمین در `admin/` ساخته شد: Next.js 16 (App Router) + TypeScript strict + Tailwind 4 +
@@ -73,8 +184,8 @@ build time) and set `ADMIN_API_ORIGIN` for the `next start` server.
   blocked) and the roles × permissions matrix; audit log (action/entity/actor/Jalali date
   filters, before/after diff); settings (advertising window in Tehran time with a plain
   description, default limits, link blocking, alert mobiles; full PUT).
-- Placeholders, clearly marked «به‌زودی»: messages, smart SMS, voice, reports (and the
-  traffic section of the dashboard).
+- Placeholders, clearly marked «به‌زودی»: smart SMS, voice, reports (and the traffic
+  section of the dashboard). Messages were a placeholder until the integration above.
 - PATCH bodies carry only `dirtyFields`; clearing a nullable field sends `null`
   (`src/lib/patch.ts`).
 - Accessibility: labels on every control, `aria-invalid` + `role=alert` errors, skip link,
@@ -162,8 +273,10 @@ For the **integrator**:
 
 ## Not done / follow-ups
 
-- Sprint 3+ pages: dashboard traffic/revenue, messages and timeline, bulk requests,
-  inbound, AMBIGUOUS queue, routing editor, SMPP connections, moderation, blacklist,
-  webhooks, reports, voice, smart (need the specs above).
+- Sprint 3+ pages still open: dashboard traffic/revenue (needs a stats endpoint), a
+  moderation queue for `review`-flagged requests (no endpoint yet), sending from the panel
+  (no admin send endpoint yet), reports, voice, smart. Messages, requests, inbound,
+  AMBIGUOUS, routing, SMPP binds, blacklist/opt-outs, content rules and webhooks are done
+  (see "Integration on `main`" above).
 - KYC document preview inline (download only), receipt preview opens in a new tab.
 - No end-to-end browser tests (Playwright) in CI.
