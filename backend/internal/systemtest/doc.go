@@ -17,8 +17,9 @@
 // The operator side goes through the Admin API only (after the first
 // super admin, which cmd/api create-admin makes with a service call):
 // password + TOTP login, the forced password change, a second admin for
-// four-eyes, tenant + KYC, tax rate and price list, a top-up approved by
-// the other admin, provider accounts, lines, an OTP template with its
+// four-eyes, tenant + KYC, tax rate and price list, a top-up refused to
+// the requester and to the admin who created its account and approved by
+// an independently provisioned admin, provider accounts, lines, an OTP template with its
 // provider ref, API keys, a webhook endpoint, an AMBIGUOUS resolution, an
 // SMPP rebind, a tenant suspension and an account disable. The customer
 // side goes through the Public API: sends on both providers, P2P, OTP,

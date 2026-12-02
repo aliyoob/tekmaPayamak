@@ -90,15 +90,12 @@ func (f *coreFixture) asChecker() context.Context {
 
 // fourEyes is the Admin API's four-eyes rule (adminapi.fourEyes).
 func (f *coreFixture) fourEyes(ctx context.Context, q db.Querier, requester, decider string) error {
-	if requester == decider {
-		f.t.Fatalf("four-eyes: %s decides its own request", decider)
-	}
-	issued, err := f.iam.HasIssuedCredential(ctx, q, requester, decider)
+	link, err := f.iam.CredentialLinkBetween(ctx, q, requester, decider)
 	if err != nil {
 		return err
 	}
-	if issued {
-		f.t.Fatalf("four-eyes: %s issued %s's credentials", requester, decider)
+	if link != "" {
+		f.t.Fatalf("four-eyes: %s may not decide %s's request (%s)", decider, requester, link)
 	}
 	return nil
 }

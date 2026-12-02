@@ -272,7 +272,7 @@ func escapeLike(s string) string {
 }
 
 // HasIssuedCredential reports whether issuerID created adminID's account
-// or reset its password (the four-eyes exclusion).
+// or reset its password.
 func (s *Service) HasIssuedCredential(ctx context.Context, q db.Querier, issuerID, adminID string) (bool, error) {
 	iss, err1 := uuid.Parse(issuerID)
 	adm, err2 := uuid.Parse(adminID)
@@ -283,6 +283,72 @@ func (s *Service) HasIssuedCredential(ctx context.Context, q db.Querier, issuerI
 	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM admin_credential_issuers WHERE admin_id = $1 AND issuer_id = $2)`,
 		adm, iss).Scan(&ok)
 	return ok, err
+}
+
+// CredentialLink is why two admins are not independent for the four-eyes
+// rule ("" = independent).
+type CredentialLink string
+
+const (
+	// LinkSameAdmin: requester and decider are one admin.
+	LinkSameAdmin CredentialLink = "same_admin"
+	// LinkRequesterIssued: the requester created the decider's account or
+	// reset its password, directly or through admins it issued.
+	LinkRequesterIssued CredentialLink = "requester_issued_decider"
+	// LinkDeciderIssued: the decider created the requester's account or
+	// reset its password, directly or through admins it issued.
+	LinkDeciderIssued CredentialLink = "decider_issued_requester"
+	// LinkSharedIssuer: one admin issued (directly or through others) the
+	// credentials of both.
+	LinkSharedIssuer CredentialLink = "shared_issuer"
+)
+
+// CredentialLinkBetween reports whether requesterID and deciderID are not
+// independent for the four-eyes rule. Whoever issues an admin's temporary
+// password (CreateAdmin or ResetPassword by another admin) could have
+// completed that admin's first login and controls the account, and
+// everything that account issued in turn. Two admins are linked when they
+// are the same admin or when the sets {admin} ∪ {everyone who issued its
+// credentials, transitively} of both intersect; that covers the requester
+// or decider issuing the other's credentials and a common issuer (two
+// accounts created by one admin), also through chains. Admins created or
+// reset by the CLI (no issuer) are linked to nobody, which is how an
+// operator provisions independent approvers until temporary passwords are
+// delivered out of band. Ids that are not UUIDs are never linked (except
+// when equal).
+func (s *Service) CredentialLinkBetween(ctx context.Context, q db.Querier, requesterID, deciderID string) (CredentialLink, error) {
+	if requesterID == deciderID {
+		return LinkSameAdmin, nil
+	}
+	req, err1 := uuid.Parse(requesterID)
+	dec, err2 := uuid.Parse(deciderID)
+	if err1 != nil || err2 != nil {
+		return "", nil
+	}
+	// UNION (not UNION ALL) ends the recursion on cycles (A issued B, B
+	// later reset A's password).
+	var reqIssued, decIssued, shared bool
+	err := q.QueryRow(ctx, `
+		WITH RECURSIVE chain(side, admin_id) AS (
+			SELECT side, admin_id FROM (VALUES ('r', $1::uuid), ('d', $2::uuid)) AS v(side, admin_id)
+			UNION
+			SELECT c.side, i.issuer_id FROM chain c JOIN admin_credential_issuers i ON i.admin_id = c.admin_id
+		)
+		SELECT EXISTS (SELECT 1 FROM chain WHERE side = 'd' AND admin_id = $1),
+		       EXISTS (SELECT 1 FROM chain WHERE side = 'r' AND admin_id = $2),
+		       EXISTS (SELECT 1 FROM chain r JOIN chain d ON d.admin_id = r.admin_id WHERE r.side = 'r' AND d.side = 'd')`,
+		req, dec).Scan(&reqIssued, &decIssued, &shared)
+	switch {
+	case err != nil:
+		return "", err
+	case reqIssued:
+		return LinkRequesterIssued, nil
+	case decIssued:
+		return LinkDeciderIssued, nil
+	case shared:
+		return LinkSharedIssuer, nil
+	}
+	return "", nil
 }
 
 // ---------------------------------------------------------------- admin management
@@ -602,42 +668,53 @@ func identKey(identifier string) string {
 }
 func ipKey(ip string) string { return "ip:" + ip }
 
-func (s *Service) throttled(keys ...string) error {
-	now := s.now()
-	var worst time.Duration
-	for _, k := range keys {
-		l := s.identLimit
-		if strings.HasPrefix(k, "ip:") {
-			l = s.ipLimit
-		}
-		if d, ok := l.blocked(k, now); ok && d > worst {
-			worst = d
-		}
-	}
-	if worst > 0 {
-		return &RateLimitError{RetryAfter: worst}
-	}
-	return nil
-}
-
-func (s *Service) noteFailure(ip, identifier string) {
+// noteFailure counts one failed step for the client IP and, for an
+// unknown identifier, for its identKey (an existing account counts its
+// failures in admin_users.failed_logins instead).
+func (s *Service) noteFailure(ip, unknownKey string) {
 	now := s.now()
 	if ip != "" {
 		s.ipLimit.fail(ipKey(ip), now)
 	}
-	if identifier != "" {
-		s.identLimit.fail(identKey(identifier), now)
+	if unknownKey != "" {
+		s.identLimit.fail(unknownKey, now)
 	}
+}
+
+// ipGate returns a *RateLimitError when ip has used up its failures and
+// the identifier being tried has failed recently (failedRecently: the
+// account's failed_logins, or the in-memory count of an unknown
+// identifier). A client IP over its limit therefore keeps out the
+// identifiers it was guessing, but never an account without failures: one
+// IP (a NAT, or the admin panel's proxy when ADMIN_TRUSTED_PROXIES is not
+// set) cannot lock every admin out, and clearing an account's failures in
+// the database (a successful login, a password reset, also by the
+// break-glass CLI in another process) lifts it at once.
+func (s *Service) ipGate(ip string, failedRecently bool, now time.Time) error {
+	if ip == "" || !failedRecently {
+		return nil
+	}
+	if d, blocked := s.ipLimit.blocked(ipKey(ip), now); blocked {
+		return &RateLimitError{RetryAfter: d}
+	}
+	return nil
 }
 
 // Login verifies identifier (email or mobile) and password and opens a
 // TOTP challenge. Errors: ErrInvalidCredentials (unknown, disabled or
 // wrong password — indistinguishable), ErrTempPasswordExpired,
 // *RateLimitError.
+//
+// Throttling: the database is the source of truth for existing accounts.
+// An account locks after MaxFailedLogins consecutive failures (password,
+// TOTP code or current password) for LockDuration; ResetPassword, an
+// unlock (UpdateAdmin status active) and a successful login clear it, also
+// from another process (the break-glass CLI). An unknown identifier is
+// refused the same way by an in-memory counter, so a 429 does not reveal
+// whether an account exists. A client IP with IPMaxFailures failures in
+// IPWindow is refused only for identifiers that failed recently (see
+// ipGate).
 func (s *Service) Login(ctx context.Context, identifier, password, ip string) (Challenge, error) {
-	if err := s.throttled(ipKey(ip), identKey(identifier)); err != nil {
-		return Challenge{}, err
-	}
 	now := s.now()
 	var (
 		id          uuid.UUID
@@ -662,8 +739,15 @@ func (s *Service) Login(ctx context.Context, identifier, password, ip string) (C
 		FROM admin_users WHERE `+where, arg).
 		Scan(&id, &email, &hash, &status, &lockedUntil, &mustChange, &tempExpires, &enrolled, &failed)
 	if db.IsNotFound(err) {
+		key := identKey(identifier)
+		if d, blocked := s.identLimit.blocked(key, now); blocked {
+			return Challenge{}, &RateLimitError{RetryAfter: d}
+		}
+		if err := s.ipGate(ip, s.identLimit.failures(key, now) > 0, now); err != nil {
+			return Challenge{}, err
+		}
 		_, _ = VerifyPassword(password, dummyHash)
-		s.noteFailure(ip, identifier)
+		s.noteFailure(ip, key)
 		return Challenge{}, ErrInvalidCredentials
 	}
 	if err != nil {
@@ -672,19 +756,22 @@ func (s *Service) Login(ctx context.Context, identifier, password, ip string) (C
 	if status == string(AdminLocked) && lockedUntil != nil && lockedUntil.After(now) {
 		return Challenge{}, &RateLimitError{RetryAfter: lockedUntil.Sub(now)}
 	}
+	if err := s.ipGate(ip, failed > 0, now); err != nil {
+		return Challenge{}, err
+	}
 	ok, err := VerifyPassword(password, hash)
 	if err != nil {
 		return Challenge{}, err
 	}
 	if !ok {
-		s.noteFailure(ip, identifier)
-		if err := s.recordFailure(ctx, s.pool, id, now); err != nil {
+		s.noteFailure(ip, "")
+		if _, err := s.recordFailure(ctx, s.pool, id, now); err != nil {
 			return Challenge{}, err
 		}
 		return Challenge{}, ErrInvalidCredentials
 	}
 	if status == string(AdminDisabled) {
-		s.noteFailure(ip, identifier)
+		s.noteFailure(ip, "")
 		return Challenge{}, ErrInvalidCredentials
 	}
 	if mustChange && tempExpires != nil && !tempExpires.After(now) {
@@ -708,27 +795,30 @@ func (s *Service) Login(ctx context.Context, identifier, password, ip string) (C
 	return ch, nil
 }
 
-// recordFailure counts one failed login step for admin id and locks the
-// account when the threshold is reached.
-func (s *Service) recordFailure(ctx context.Context, q db.Querier, id uuid.UUID, now time.Time) error {
+// recordFailure counts one failed credential check (password, TOTP code or
+// current password) for admin id and locks the account when the threshold
+// is reached; locked reports that it did.
+func (s *Service) recordFailure(ctx context.Context, q db.Querier, id uuid.UUID, now time.Time) (locked bool, err error) {
 	var failed int
 	if err := q.QueryRow(ctx, `UPDATE admin_users SET failed_logins = failed_logins + 1, updated_at = $2
 		WHERE id = $1 RETURNING failed_logins`, id, now).Scan(&failed); err != nil {
-		return err
+		return false, err
 	}
-	if failed >= s.cfg.MaxFailedLogins {
-		if _, err := q.Exec(ctx, `UPDATE admin_users SET status = 'locked', locked_until = $2, failed_logins = 0
-			WHERE id = $1 AND status <> 'disabled'`, id, now.Add(s.cfg.LockDuration)); err != nil {
-			return err
-		}
-		lctx := audit.WithActor(ctx, audit.Actor{Type: audit.ActorSystem, IP: audit.ActorFrom(ctx).IP, RequestID: audit.ActorFrom(ctx).RequestID})
-		if err := audit.Record(lctx, q, now, audit.Entry{Action: "admin.lock", EntityType: "admin", EntityID: id.String(),
-			After: map[string]any{"status": "locked", "lockedUntil": now.Add(s.cfg.LockDuration)}}); err != nil {
-			return err
-		}
-		s.log.WarnContext(ctx, "admin account locked after failed logins", "admin_id", id.String())
+	if failed < s.cfg.MaxFailedLogins {
+		return false, nil
 	}
-	return nil
+	tag, err := q.Exec(ctx, `UPDATE admin_users SET status = 'locked', locked_until = $2, failed_logins = 0
+		WHERE id = $1 AND status <> 'disabled'`, id, now.Add(s.cfg.LockDuration))
+	if err != nil {
+		return false, err
+	}
+	lctx := audit.WithActor(ctx, audit.Actor{Type: audit.ActorSystem, IP: audit.ActorFrom(ctx).IP, RequestID: audit.ActorFrom(ctx).RequestID})
+	if err := audit.Record(lctx, q, now, audit.Entry{Action: "admin.lock", EntityType: "admin", EntityID: id.String(),
+		After: map[string]any{"status": "locked", "lockedUntil": now.Add(s.cfg.LockDuration)}}); err != nil {
+		return false, err
+	}
+	s.log.WarnContext(ctx, "admin account locked after failed credential checks", "admin_id", id.String())
+	return tag.RowsAffected() > 0, nil
 }
 
 type challengeRow struct {
@@ -822,9 +912,6 @@ type Session struct {
 // for an enroll challenge, the pending) secret and opens a session.
 // Errors: ErrChallengeExpired, ErrInvalidCode, *RateLimitError.
 func (s *Service) VerifyTOTP(ctx context.Context, challengeID, code, ip, userAgent string) (Session, Admin, error) {
-	if err := s.throttled(ipKey(ip)); err != nil {
-		return Session{}, Admin{}, err
-	}
 	now := s.now()
 	var (
 		sess    Session
@@ -842,9 +929,10 @@ func (s *Service) VerifyTOTP(ctx context.Context, challengeID, code, ip, userAge
 			secretEnc   *string
 			lastStep    int64
 			mustChange  bool
+			failed      int
 		)
-		if err := tx.QueryRow(ctx, `SELECT status, locked_until, totp_secret_enc, totp_last_step, must_change_password
-			FROM admin_users WHERE id = $1 FOR UPDATE`, c.adminID).Scan(&status, &lockedUntil, &secretEnc, &lastStep, &mustChange); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT status, locked_until, totp_secret_enc, totp_last_step, must_change_password, failed_logins
+			FROM admin_users WHERE id = $1 FOR UPDATE`, c.adminID).Scan(&status, &lockedUntil, &secretEnc, &lastStep, &mustChange, &failed); err != nil {
 			return err
 		}
 		if status == string(AdminDisabled) {
@@ -852,6 +940,9 @@ func (s *Service) VerifyTOTP(ctx context.Context, challengeID, code, ip, userAge
 		}
 		if status == string(AdminLocked) && lockedUntil != nil && lockedUntil.After(now) {
 			return &RateLimitError{RetryAfter: lockedUntil.Sub(now)}
+		}
+		if err := s.ipGate(ip, failed > 0, now); err != nil {
+			return err
 		}
 		var secret string
 		switch c.next {
@@ -880,7 +971,8 @@ func (s *Service) VerifyTOTP(ctx context.Context, challengeID, code, ip, userAge
 			if _, err := tx.Exec(ctx, `UPDATE admin_login_challenges SET attempts = attempts + 1 WHERE id = $1`, c.hash); err != nil {
 				return err
 			}
-			return s.recordFailure(ctx, tx, c.adminID, now)
+			_, err := s.recordFailure(ctx, tx, c.adminID, now)
+			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE admin_login_challenges SET consumed_at = $2 WHERE id = $1`, c.hash, now); err != nil {
 			return err
@@ -1021,24 +1113,50 @@ func (s *Service) Logout(ctx context.Context, sessionID string) error {
 
 // ChangePassword changes the session admin's own password, clears
 // mustChangePassword and revokes the admin's other sessions.
+//
+// A wrong current password counts as a failed credential check like a
+// failed login: after MaxFailedLogins of them the account locks for
+// LockDuration, every session of the admin (this one included) is revoked
+// and *RateLimitError is returned; a locked account answers
+// *RateLimitError without checking the password. So a stolen session
+// cannot be used to guess the password without limit.
 func (s *Service) ChangePassword(ctx context.Context, sess Session, current, next string) error {
 	now := s.now()
 	uid, err := uuid.Parse(sess.AdminID)
 	if err != nil {
 		return ErrSessionInvalid
 	}
-	var newHash string
-	return db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-		var hash, email string
-		if err := tx.QueryRow(ctx, `SELECT password_hash, email FROM admin_users WHERE id = $1 FOR UPDATE`, uid).Scan(&hash, &email); err != nil {
+	var (
+		newHash string
+		wrong   bool
+		locked  bool
+	)
+	err = db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
+		var (
+			hash, email, status string
+			lockedUntil         *time.Time
+		)
+		if err := tx.QueryRow(ctx, `SELECT password_hash, email, status, locked_until FROM admin_users WHERE id = $1 FOR UPDATE`,
+			uid).Scan(&hash, &email, &status, &lockedUntil); err != nil {
 			return err
+		}
+		if status == string(AdminLocked) && lockedUntil != nil && lockedUntil.After(now) {
+			return &RateLimitError{RetryAfter: lockedUntil.Sub(now)}
 		}
 		ok, err := VerifyPassword(current, hash)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return ErrInvalidCurrentPassword
+			// Commit the failure count (the caller gets the error below).
+			wrong = true
+			if locked, err = s.recordFailure(ctx, tx, uid, now); err != nil {
+				return err
+			}
+			if locked {
+				return revokeSessions(ctx, tx, uid, "", now)
+			}
+			return nil
 		}
 		if err := CheckPasswordStrength(next, email); err != nil {
 			return err
@@ -1068,7 +1186,7 @@ func (s *Service) ChangePassword(ctx context.Context, sess Session, current, nex
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE admin_users SET password_hash = $2, must_change_password = false,
-			temp_password_expires_at = NULL, updated_at = $3 WHERE id = $1`, uid, newHash, now); err != nil {
+			temp_password_expires_at = NULL, failed_logins = 0, updated_at = $3 WHERE id = $1`, uid, newHash, now); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE admin_sessions SET must_change_password = false WHERE id = $1`, sess.ID); err != nil {
@@ -1079,6 +1197,15 @@ func (s *Service) ChangePassword(ctx context.Context, sess Session, current, nex
 		}
 		return audit.Record(ctx, tx, now, audit.Entry{Action: "admin.change_password", EntityType: "admin", EntityID: sess.AdminID})
 	})
+	switch {
+	case err != nil:
+		return err
+	case locked:
+		return &RateLimitError{RetryAfter: s.cfg.LockDuration}
+	case wrong:
+		return ErrInvalidCurrentPassword
+	}
+	return nil
 }
 
 // revokeSessions revokes every live session of admin except keep.

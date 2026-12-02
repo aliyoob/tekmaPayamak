@@ -14,6 +14,7 @@ import (
 
 	"tekmapayamak/internal/adminapi/coreapi"
 	"tekmapayamak/internal/billing"
+	"tekmapayamak/internal/iam"
 	"tekmapayamak/internal/platform/db"
 	"tekmapayamak/internal/platform/httpx"
 	"tekmapayamak/internal/platform/money"
@@ -65,22 +66,36 @@ func billingError(err error) error {
 	return err
 }
 
-// fourEyes implements billing.FourEyes: the decider must be neither the
-// requester nor an admin whose credentials the requester issued.
+// fourEyes implements billing.FourEyes: the decider must be independent of
+// the requester — neither the same admin nor linked to it through issued
+// credentials in either direction or through a common issuer
+// (iam.Service.CredentialLinkBetween).
 func (s *Server) fourEyes(ctx context.Context, q db.Querier, requester, decider string) error {
-	violation := httpx.Conflict("four_eyes_violation", "A different, independent admin must decide this request")
-	if requester == decider {
-		return violation
-	}
-	issued, err := s.iam.HasIssuedCredential(ctx, q, requester, decider)
+	link, err := s.iam.CredentialLinkBetween(ctx, q, requester, decider)
 	if err != nil {
 		return err
 	}
-	if issued {
-		violation.Detail = "the requester created your account or reset your password"
-		return violation
+	return fourEyesViolation(link)
+}
+
+// fourEyesViolation is the 409 four_eyes_violation for link (nil when the
+// admins are independent).
+func fourEyesViolation(link iam.CredentialLink) error {
+	if link == "" {
+		return nil
 	}
-	return nil
+	violation := httpx.Conflict("four_eyes_violation", "A different, independent admin must decide this request")
+	switch link {
+	case iam.LinkRequesterIssued:
+		violation.Detail = "the requester created your account or reset your password (directly or through an admin they issued)"
+	case iam.LinkDeciderIssued:
+		violation.Detail = "you created the requester's account or reset their password (directly or through an admin you issued)"
+	case iam.LinkSharedIssuer:
+		violation.Detail = "the same admin created or reset both your account and the requester's; ask an admin provisioned independently (cmd/api create-admin)"
+	default:
+		violation.Detail = "you requested this yourself"
+	}
+	return violation
 }
 
 func (s *Server) tenantMustExist(ctx context.Context, id string) error {

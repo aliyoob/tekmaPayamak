@@ -134,8 +134,7 @@ func TestLoginLockoutAndRateLimit(t *testing.T) {
 		t.Fatalf("status = %v", a["status"])
 	}
 	other.mustStatus(other.do("PATCH", "/admins/"+u.id, map[string]any{"status": "active"}), 200)
-	// The in-memory identifier throttle still applies until it expires.
-	e.clock.Advance(16 * time.Minute)
+	// The database is the source of truth: the unlock applies at once.
 	u2 := e.newClient()
 	u2.login(u.email, u.password, u.totp)
 

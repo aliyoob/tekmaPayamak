@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -75,6 +76,11 @@ func TestTopupsAndAdjustments(t *testing.T) {
 	if r := fin.do("POST", "/topups/"+rootTopup["id"].(string)+"/decision", map[string]any{"decision": "reject", "note": "not mine"}); r.status != 409 || r.code(t) != "four_eyes_violation" {
 		t.Fatalf("issuer exclusion: %d %s", r.status, r.body)
 	}
+	// root created fin's account (it held fin's temporary password), so it
+	// may not decide fin's requests either.
+	if r := root.do("POST", "/topups/"+tpid+"/decision", map[string]any{"decision": "approve"}); r.status != 409 || r.code(t) != "four_eyes_violation" {
+		t.Fatalf("creator approves the created admin's request: %d %s", r.status, r.body)
+	}
 	if r := fin2.do("POST", "/topups/"+tpid+"/decision", map[string]any{"decision": "reject"}); r.status != 422 || r.code(t) != "note_required" {
 		t.Fatalf("reject without note: %d %s", r.status, r.body)
 	}
@@ -82,7 +88,7 @@ func TestTopupsAndAdjustments(t *testing.T) {
 	if dec["status"] != "approved" || dec["decidedBy"] != fin2.id || dec["ledgerTransactionId"] == nil {
 		t.Fatalf("approved: %v", dec)
 	}
-	if r := root.do("POST", "/topups/"+tpid+"/decision", map[string]any{"decision": "approve"}); r.status != 409 || r.code(t) != "already_decided" {
+	if r := fin2.do("POST", "/topups/"+tpid+"/decision", map[string]any{"decision": "approve"}); r.status != 409 || r.code(t) != "already_decided" {
 		t.Fatalf("decide twice: %d %s", r.status, r.body)
 	}
 	fin2.mustStatus(fin2.do("POST", "/topups/"+rootTopup["id"].(string)+"/decision", map[string]any{"decision": "reject", "note": "duplicate entry"}), 200)
@@ -312,4 +318,74 @@ func TestPriceListsAPI(t *testing.T) {
 	if err != nil || q.Charge.Net != 400 || q.Charge.VAT != 40 || q.Charge.Levy != 80 || q.Cost != 240 || q.PriceListID != base["id"] {
 		t.Fatalf("quote: %+v %v", q, err)
 	}
+}
+
+// TestFourEyesIndependence: an admin who issued (created or reset) another
+// admin's credentials held its temporary password and could control that
+// account, so the two may never form the four eyes — in either direction,
+// through a common issuer, or through a chain of issuers.
+func TestFourEyesIndependence(t *testing.T) {
+	e := newTestEnv(t)
+	root := e.bootstrapAdmin("root@example.com")
+	create := func(by *adminUser, email string, role iam.Role) *adminUser {
+		t.Helper()
+		c := by.mustStatus(by.do("POST", "/admins", map[string]any{"name": email, "email": email, "roles": []string{string(role)}}), 201)
+		return e.loginAndSetPassword(c["admin"].(map[string]any)["id"].(string), email, c["temporaryPassword"].(string))
+	}
+	puppetA := create(root, "puppet-a@example.com", iam.RoleSuperAdmin)
+	puppetB := create(root, "puppet-b@example.com", iam.RoleFinance)
+	grandchild := create(puppetA, "grandchild@example.com", iam.RoleFinance)
+	independent := e.bootstrapAdmin("independent@example.com", iam.RoleFinance)
+	tn := root.mustStatus(root.do("POST", "/tenants", map[string]any{"name": "Four Eyes Co", "type": "company", "contactMobile": "09121234567"}), 201)
+	tid := tn["id"].(string)
+
+	n := 0
+	topup := func(by *adminUser) string {
+		t.Helper()
+		n++
+		tp := by.mustStatus(by.do("POST", "/topups", map[string]any{"tenantId": tid, "amount": 9_000_000, "method": "cash"},
+			"Idempotency-Key", fmt.Sprintf("four-eyes-%d", n)), 201)
+		return tp["id"].(string)
+	}
+	refused := func(by *adminUser, id, what string) {
+		t.Helper()
+		r := by.do("POST", "/topups/"+id+"/decision", map[string]any{"decision": "approve"})
+		if r.status != 409 || r.code(t) != "four_eyes_violation" {
+			t.Fatalf("%s: %d %s", what, r.status, r.body)
+		}
+	}
+	// The puppet requests, its creator approves.
+	byPuppet := topup(puppetA)
+	refused(root, byPuppet, "creator approves")
+	// Two puppets of one creator.
+	refused(puppetB, byPuppet, "sibling approves")
+	// A chain: root → puppetA → grandchild.
+	byRoot := topup(root)
+	refused(puppetA, byRoot, "created admin approves its creator")
+	refused(grandchild, byRoot, "grandchild approves")
+	refused(grandchild, byPuppet, "child approves its creator")
+	// Adjustments follow the same rule.
+	adj := puppetB.mustStatus(puppetB.do("POST", "/adjustments", map[string]any{"tenantId": tid, "amount": 1_000_000, "reason": "goodwill credit"},
+		"Idempotency-Key", "four-eyes-adj"), 201)
+	if r := root.do("POST", "/adjustments/"+adj["id"].(string)+"/decision", map[string]any{"decision": "approve"}); r.status != 409 || r.code(t) != "four_eyes_violation" {
+		t.Fatalf("creator approves adjustment: %d %s", r.status, r.body)
+	}
+	if w := root.mustStatus(root.do("GET", "/tenants/"+tid+"/wallet", nil), 200); w["available"].(float64) != 0 {
+		t.Fatalf("wallet credited without independent approval: %v", w)
+	}
+	// An admin provisioned independently (CLI, no issuer) may decide.
+	independent.mustStatus(independent.do("POST", "/topups/"+byPuppet+"/decision", map[string]any{"decision": "approve"}), 200)
+	independent.mustStatus(independent.do("POST", "/adjustments/"+adj["id"].(string)+"/decision", map[string]any{"decision": "approve"}), 200)
+
+	// A password reset links the two admins as well, in both directions.
+	reset := root.mustStatus(root.do("POST", "/admins/"+independent.id+"/reset-password", nil), 200)
+	temp := reset["temporaryPassword"].(string)
+	again := e.newClient()
+	again.login(independent.email, temp, independent.totp) // TOTP stays enrolled
+	again.mustStatus(again.do("POST", "/auth/password", map[string]any{"currentPassword": temp, "newPassword": "An0ther-str0ng-pass"}), 204)
+	independent = &adminUser{client: again, id: independent.id, email: independent.email, password: "An0ther-str0ng-pass", totp: independent.totp}
+	byIndependent := topup(independent)
+	refused(root, byIndependent, "resetter approves")
+	refused(independent, byRoot, "reset admin approves the resetter")
+	refused(puppetB, byIndependent, "admin reset by a common issuer approves")
 }

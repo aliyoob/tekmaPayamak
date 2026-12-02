@@ -184,14 +184,28 @@ func (s *system) operatorSetup() *operator {
 		t.Fatalf("price list = %v", pl)
 	}
 
-	// Top-up: finance registers it, may not approve it, root approves.
+	// Top-up: finance registers it and may not approve it; neither may root,
+	// which created finance's account (it held finance's temporary
+	// password). An approver provisioned independently (cmd/api
+	// create-admin, no issuer) approves.
 	tp := op.finance.must(op.finance.do(http.MethodPost, "/topups", map[string]any{"tenantId": op.tenantID, "amount": topUpRial,
 		"method": "bank_transfer", "reference": "TRK-140509-0001", "note": "واریز اولیه"}, "Idempotency-Key", "topup-system-1"), http.StatusCreated)
 	tpID, _ := tp["id"].(string)
 	if r := op.finance.do(http.MethodPost, "/topups/"+tpID+"/decision", map[string]any{"decision": "approve"}); r.status != http.StatusConflict || r.code() != "four_eyes_violation" {
 		t.Fatalf("self-approved top-up = %s", r)
 	}
-	tp = op.root.must(op.root.do(http.MethodPost, "/topups/"+tpID+"/decision", map[string]any{"decision": "approve", "note": "تطبیق با صورتحساب بانک"}), http.StatusOK)
+	if r := op.root.do(http.MethodPost, "/topups/"+tpID+"/decision", map[string]any{"decision": "approve"}); r.status != http.StatusConflict || r.code() != "four_eyes_violation" {
+		t.Fatalf("top-up approved by the admin who created the requester = %s", r)
+	}
+	_, approverTemp, err := svc.CreateAdmin(bootCtx, iam.CreateAdminInput{Name: "تأییدکننده مالی", Email: "approver@tekma.test",
+		Roles: []iam.Role{iam.RoleFinance}}, "")
+	if err != nil {
+		t.Fatalf("create the independent approver: %v", err)
+	}
+	approver := s.newAdminClient("approver")
+	approver.login("approver@tekma.test", approverTemp.Password)
+	approver.must(approver.do(http.MethodPost, "/auth/password", map[string]any{"currentPassword": approverTemp.Password, "newPassword": "Golestan-Kakh-7712!z"}), http.StatusNoContent)
+	tp = approver.must(approver.do(http.MethodPost, "/topups/"+tpID+"/decision", map[string]any{"decision": "approve", "note": "تطبیق با صورتحساب بانک"}), http.StatusOK)
 	if tp["status"] != "approved" || tp["ledgerTransactionId"] == nil {
 		t.Fatalf("approved top-up = %v", tp)
 	}

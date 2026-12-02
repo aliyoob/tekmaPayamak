@@ -6,10 +6,13 @@ import (
 )
 
 // limiter counts failures per key in fixed windows, in process memory.
-// It complements the persistent per-account lock (admin_users.locked_until):
-// it also throttles identifiers that do not exist (so 429s do not reveal
-// which accounts exist) and client IPs. With several API replicas each has
-// its own counters; the persistent lock still bounds guessing per account.
+// The persistent per-account state (admin_users.failed_logins and
+// locked_until) is the source of truth for existing accounts, so a reset
+// by another process (the break-glass CLI) takes effect at once. The
+// in-memory counters only throttle identifiers that do not exist (so 429s
+// do not reveal which accounts exist) and count failures per client IP
+// (see Service.ipGate). With several API replicas each has its own
+// counters; the persistent lock still bounds guessing per account.
 type limiter struct {
 	mu      sync.Mutex
 	max     int
@@ -39,6 +42,17 @@ func (l *limiter) blocked(key string, now time.Time) (time.Duration, bool) {
 		return e.start.Add(l.window).Sub(now), true
 	}
 	return 0, false
+}
+
+// failures returns the failures of key in its current window at now.
+func (l *limiter) failures(key string, now time.Time) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e := l.entries[key]
+	if e == nil || now.Sub(e.start) >= l.window {
+		return 0
+	}
+	return e.count
 }
 
 // fail records one failure for key at now.
