@@ -49,8 +49,10 @@ const (
 	seedNewUserMobile  = "989120000202"
 
 	seedTemplateTitle = "کد تأیید ورود"
-	seedKeyName       = "demo sandbox"
-	seedContacts      = 40
+	seedKeyName       = "کلید آزمایشی نمایشی"
+	// seedOldKeyName is the key name of earlier seed runs (also replaced).
+	seedOldKeyName = "demo sandbox"
+	seedContacts   = 40
 )
 
 // seedSharedLines are the shared pool, one per class, routed to the seed
@@ -311,7 +313,7 @@ func (s *seeder) verify(ctx context.Context, tenantID, legalName, economicCode s
 // fund credits amount to tenantID once (the ref makes a repeat a no-op).
 func (s *seeder) fund(ctx context.Context, tenantID string, amount money.Rial) error {
 	return db.WithTx(ctx, s.a.DB, func(tx pgx.Tx) error {
-		_, err := s.ledger.Credit(ctx, tx, tenantID, billing.KindTopup, amount, "seed:portal:"+tenantID, "portal demo seed")
+		_, err := s.ledger.Credit(ctx, tx, tenantID, billing.KindTopup, amount, "seed:portal:"+tenantID, "شارژ نمایشی")
 		return err
 	})
 }
@@ -495,7 +497,7 @@ func (s *seeder) sandboxKey(ctx context.Context, tenantID string) (string, error
 		return "", err
 	}
 	for _, k := range keys {
-		if k.Name == seedKeyName && k.RevokedAt.IsZero() {
+		if (k.Name == seedKeyName || k.Name == seedOldKeyName) && k.RevokedAt.IsZero() {
 			if err := s.tenants.RevokeAPIKey(ctx, k.ID); err != nil {
 				return "", err
 			}
