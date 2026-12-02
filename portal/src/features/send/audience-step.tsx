@@ -53,10 +53,10 @@ export function AudienceStep({
   canImport: boolean;
 }) {
   const modes: SegmentOption<AudienceMode>[] = [
-    { value: 'numbers', label: 'شماره‌ها', icon: <Hash /> },
-    { value: 'groups', label: 'گروه‌ها', icon: <Users /> },
-    ...(canImport ? [{ value: 'file' as const, label: 'فایل', icon: <FileSpreadsheet /> }] : []),
-    { value: 'p2p', label: 'نظیربه‌نظیر', icon: <ArrowLeftRight /> },
+    { value: 'numbers', label: 'شماره‌ها', icon: <Hash className="max-sm:hidden" /> },
+    { value: 'groups', label: 'گروه‌ها', icon: <Users className="max-sm:hidden" /> },
+    ...(canImport ? [{ value: 'file' as const, label: 'فایل', icon: <FileSpreadsheet className="max-sm:hidden" /> }] : []),
+    { value: 'p2p', label: 'نظیربه‌نظیر', icon: <ArrowLeftRight className="max-sm:hidden" /> },
   ];
   return (
     <div className="flex flex-col gap-5">

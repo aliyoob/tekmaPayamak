@@ -117,7 +117,7 @@ export function GroupsPanel({
       </Card>
 
       {/* < lg: pills */}
-      <div className="flex items-center gap-2 lg:hidden">
+      <div className="flex min-w-0 items-center gap-2 lg:hidden">
         <div className="no-scrollbar -mx-1 flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-1 py-0.5">
           {items.map((it) => {
             const on = it.id === active;

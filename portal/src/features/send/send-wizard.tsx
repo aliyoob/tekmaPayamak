@@ -144,7 +144,7 @@ export function SendWizard() {
         <SendSuccess result={result} onNew={reset} />
       ) : (
         <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-[minmax(0,1fr)_19rem] xl:grid-cols-[minmax(0,1fr)_21rem]">
-          <Card>
+          <Card className="min-w-0">
             <CardContent className="flex flex-col gap-6">
               <div key={wizard.step} className="animate-fade-up">
                 {wizard.step === 0 && (
