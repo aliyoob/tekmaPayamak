@@ -37,6 +37,7 @@ import type {
   TopupMethod,
   HoldStatus,
 } from '@/api/core/model';
+import { toPersianDigits } from './format';
 
 export type Tone = 'neutral' | 'success' | 'warning' | 'danger' | 'info';
 
@@ -60,15 +61,27 @@ export const tenantTypeLabel: Record<TenantType, string> = {
 
 export const kycStatusLabel: Record<KycStatus, string> = {
   not_submitted: 'ارسال‌نشده',
+  checking: 'در حال استعلام',
   pending: 'در انتظار بررسی',
   verified: 'تأییدشده',
   rejected: 'ردشده',
 };
 export const kycStatusTone: Record<KycStatus, Tone> = {
   not_submitted: 'neutral',
+  checking: 'info',
   pending: 'warning',
   verified: 'success',
   rejected: 'danger',
+};
+
+/** «سطح ۲» (0 signup, 1 basic automatic checks, 2 full). */
+export function kycLevelLabel(level: number): string {
+  return `سطح ${toPersianDigits(level)}`;
+}
+export const kycLevelHint: Record<number, string> = {
+  0: 'فقط ثبت‌نام؛ ارسال آزمایشی',
+  1: 'احراز پایه (استعلام خودکار)؛ ارسال واقعی روی خط اشتراکی',
+  2: 'احراز کامل؛ ارسال تبلیغاتی، خط اختصاصی و سقف‌های کامل',
 };
 
 export const kycDocumentTypeLabel: Record<KycDocumentType, string> = {
@@ -271,6 +284,7 @@ export const topupMethodLabel: Record<TopupMethod, string> = {
 
 export const ledgerKindLabel: Record<LedgerEntryKind, string> = {
   topup: 'شارژ',
+  topup_online: 'شارژ آنلاین',
   adjustment: 'اصلاحیه',
   hold: 'رزرو',
   capture: 'کسر',

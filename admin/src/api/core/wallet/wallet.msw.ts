@@ -37,7 +37,7 @@ export const getListLedgerEntriesResponseMock = (overrideResponse: Partial<Extra
     transactionId: faker.string.uuid(),
     account: faker.helpers.arrayElement(['available', 'held'] as const),
     amount: faker.number.int(),
-    kind: faker.helpers.arrayElement(['topup', 'adjustment', 'hold', 'capture', 'release', 'refund'] as const),
+    kind: faker.helpers.arrayElement(['topup', 'adjustment', 'hold', 'capture', 'release', 'refund', 'topup_online'] as const),
     ref: faker.helpers.arrayElement([faker.string.alpha({ length: { min: 10, max: 20 } }), null]),
     memo: faker.helpers.arrayElement([faker.string.alpha({ length: { min: 10, max: 20 } }), null]),
     createdAt: faker.date.past().toISOString().slice(0, 19) + 'Z',

@@ -48,6 +48,7 @@ export const tenantHandlers = [
       contactEmail: body.contactEmail ?? null,
       status: 'pending_kyc',
       kycStatus: 'not_submitted',
+      kycLevel: 0,
       kycNote: null,
       kycReviewedAt: null,
       kycReviewedBy: null,
@@ -159,11 +160,14 @@ export const tenantHandlers = [
       if (t.kycStatus !== 'pending') return problem(409, 'invalid_kyc_transition');
       if (!db.kycDocuments.some((d) => d.tenantId === t.id)) return problem(409, 'kyc_documents_missing');
       t.kycStatus = 'verified';
+      // Core grants level 2 (admin-reviewed documents).
+      t.kycLevel = Math.max(t.kycLevel ?? 0, 2);
       if (t.status === 'pending_kyc') t.status = 'active';
     } else {
       if (t.kycStatus !== 'pending' && t.kycStatus !== 'verified') return problem(409, 'invalid_kyc_transition');
       if (t.kycStatus === 'verified' && t.status === 'active') t.status = 'suspended';
       t.kycStatus = 'rejected';
+      t.kycLevel = 0;
     }
     t.kycNote = body.note ?? null;
     t.kycReviewedAt = nowIso();

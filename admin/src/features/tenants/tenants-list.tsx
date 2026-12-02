@@ -13,7 +13,7 @@ import { getListTenantsQueryKey, useCreateTenant, useListTenants } from '@/api/c
 import type { KycStatus, Tenant, TenantStatus } from '@/api/core/model';
 import { Can, ErrorAlert, RequirePermission } from '@/components/common/feedback';
 import { PageHeader } from '@/components/common/page-header';
-import { DateTime, Phone, StatusBadge } from '@/components/common/values';
+import { DateTime, KycLevelBadge, Phone, StatusBadge } from '@/components/common/values';
 import { CursorPager, DataTable, useCursorPagination } from '@/components/data-table/data-table';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -53,7 +53,15 @@ const columns: ColumnDef<Tenant>[] = [
   },
   { header: 'موبایل رابط', cell: ({ row }) => <Phone value={row.original.contactMobile} />, meta: { className: 'hidden sm:table-cell' } },
   { header: 'وضعیت', cell: ({ row }) => <StatusBadge tone={tenantStatusTone[row.original.status]}>{tenantStatusLabel[row.original.status]}</StatusBadge> },
-  { header: 'احراز هویت', cell: ({ row }) => <StatusBadge tone={kycStatusTone[row.original.kycStatus]}>{kycStatusLabel[row.original.kycStatus]}</StatusBadge> },
+  {
+    header: 'احراز هویت',
+    cell: ({ row }) => (
+      <span className="flex flex-wrap items-center gap-1">
+        <StatusBadge tone={kycStatusTone[row.original.kycStatus]}>{kycStatusLabel[row.original.kycStatus]}</StatusBadge>
+        <KycLevelBadge level={row.original.kycLevel} />
+      </span>
+    ),
+  },
   { header: 'تاریخ ایجاد', cell: ({ row }) => <DateTime value={row.original.createdAt} dateOnly />, meta: { className: 'hidden lg:table-cell' } },
 ];
 

@@ -58,6 +58,7 @@ export const getReviewTenantKycResponseMock = (overrideResponse: Partial<Extract
   contactEmail: faker.helpers.arrayElement([faker.string.alpha({ length: { min: 10, max: 20 } }), null]),
   status: faker.helpers.arrayElement(Object.values(TenantStatus)),
   kycStatus: faker.helpers.arrayElement(Object.values(KycStatus)),
+  kycLevel: faker.helpers.arrayElement([faker.number.int({ min: 0, max: 2 }), undefined]),
   kycNote: faker.helpers.arrayElement([faker.string.alpha({ length: { min: 10, max: 20 } }), null]),
   kycReviewedAt: faker.helpers.arrayElement([faker.date.past().toISOString().slice(0, 19) + 'Z', null]),
   kycReviewedBy: faker.helpers.arrayElement([faker.string.uuid(), null]),

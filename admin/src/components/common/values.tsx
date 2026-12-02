@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import type { Tone } from '@/lib/labels';
+import { kycLevelHint, kycLevelLabel, type Tone } from '@/lib/labels';
 import { formatDate, formatDateTime, formatLongDate, formatMobile, formatRelative, formatToman, toPersianDigits } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -23,6 +23,20 @@ export function StatusBadge({ tone, children, className }: { tone: Tone; childre
     <Badge variant="secondary" className={cn('gap-1.5 font-medium', toneClass[tone], className)}>
       <span aria-hidden className="size-1.5 rounded-full bg-current opacity-70" />
       {children}
+    </Badge>
+  );
+}
+
+/** «سطح ۱» / «سطح ۲» next to a KYC status; nothing for level 0 or an unknown level. */
+export function KycLevelBadge({ level, className }: { level: number | null | undefined; className?: string }) {
+  if (level === null || level === undefined || level < 1) return null;
+  return (
+    <Badge
+      variant="outline"
+      className={cn('h-5 px-1.5 text-[11px] font-normal', level >= 2 ? 'border-success/40 text-success' : 'text-muted-foreground', className)}
+      title={kycLevelHint[level]}
+    >
+      {kycLevelLabel(level)}
     </Badge>
   );
 }

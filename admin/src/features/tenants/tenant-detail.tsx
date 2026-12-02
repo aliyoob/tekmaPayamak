@@ -12,7 +12,7 @@ import type { Tenant, TenantStatus } from '@/api/core/model';
 import { isApiError } from '@/api/fetcher';
 import { ErrorAlert, QueryError, RequirePermission } from '@/components/common/feedback';
 import { PageHeader } from '@/components/common/page-header';
-import { DateTime, StatusBadge } from '@/components/common/values';
+import { DateTime, KycLevelBadge, StatusBadge } from '@/components/common/values';
 import { FormField } from '@/components/forms/form-field';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -227,6 +227,7 @@ export function TenantDetail({ tenantId }: { tenantId: string }) {
           <>
             <StatusBadge tone={tenantStatusTone[t.status]}>{tenantStatusLabel[t.status]}</StatusBadge>
             <StatusBadge tone={kycStatusTone[t.kycStatus]}>احراز هویت: {kycStatusLabel[t.kycStatus]}</StatusBadge>
+            <KycLevelBadge level={t.kycLevel} />
             <span className="text-xs text-muted-foreground">
               ایجاد: <DateTime value={t.createdAt} dateOnly /> · آخرین تغییر: <DateTime value={t.updatedAt} relative />
             </span>
