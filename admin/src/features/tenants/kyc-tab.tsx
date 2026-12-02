@@ -2,7 +2,8 @@
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
-import { CheckIcon, DownloadIcon, FileUpIcon, Trash2Icon, XIcon } from 'lucide-react';
+import { CheckIcon, DownloadIcon, FileUpIcon, IdCardIcon, Trash2Icon, XIcon } from 'lucide-react';
+import Link from 'next/link';
 import { useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
@@ -211,6 +212,11 @@ export function KycTab({ tenant }: { tenant: Tenant }) {
               </Button>
               <Button variant="destructive" disabled={tenant.kycStatus !== 'pending' && tenant.kycStatus !== 'verified'} onClick={() => setDecision('reject')}>
                 <XIcon /> {verified ? 'لغو تأیید' : 'رد مدارک'}
+              </Button>
+              <Button variant="outline" asChild>
+                <Link href={`/kyc/${tenant.id}`}>
+                  <IdCardIcon /> پرونده احراز هویت پنل مشتری
+                </Link>
               </Button>
             </div>
           </Can>
