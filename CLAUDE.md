@@ -2,7 +2,8 @@
 
 Iranian SMS platform (پنل پیامکی): Go backend + Next.js admin panel.
 Read first: `docs/execution-plan.md` (what we build), `docs/adr/0001-foundation.md`
-(how and why). The user writes in Persian: user-facing text (admin UI, docs for the
+(how and why); the customer panel (next phase, with KYC) is planned in
+`docs/customer-panel-plan.md`. The user writes in Persian: user-facing text (admin UI, docs for the
 user, PR descriptions' summary) is Persian; code, identifiers and comments are English.
 
 ## Hard rules
