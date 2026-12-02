@@ -53,7 +53,10 @@ type Service struct {
 	clock clock.Clock
 }
 
-var _ Directory = (*Service)(nil)
+var (
+	_ Directory    = (*Service)(nil)
+	_ TenantLister = (*Service)(nil)
+)
 
 // NewService returns a Service.
 func NewService(pool *pgxpool.Pool, clk clock.Clock) *Service {
@@ -489,9 +492,28 @@ func (s *Service) ListInbound(ctx context.Context, q db.Querier, providerAccount
 	if err != nil {
 		return []Line{}, nil
 	}
-	rows, err := q.Query(ctx, `SELECT `+lineCols+` FROM sender_lines
+	return collectLines(q.Query(ctx, `SELECT `+lineCols+` FROM sender_lines
 		WHERE status = 'active' AND type = 'sms' AND inbound AND $1 = ANY (provider_account_ids)
-		ORDER BY number`, acc)
+		ORDER BY number`, acc))
+}
+
+// ListForTenant implements TenantLister. The filter is ResolveForTenant's
+// (shared, or dedicated to tenantID, and usable), so a tenantID that is
+// not a UUID gets the shared lines only.
+func (s *Service) ListForTenant(ctx context.Context, q db.Querier, tenantID string) ([]Line, error) {
+	var tid any
+	if u, err := uuid.Parse(tenantID); err == nil {
+		tid = u
+	}
+	return collectLines(q.Query(ctx, `SELECT `+lineCols+` FROM sender_lines
+		WHERE status = 'active' AND (expires_at IS NULL OR expires_at > $2)
+		  AND (shared OR ($1::uuid IS NOT NULL AND tenant_id = $1))
+		ORDER BY number`, tid, s.now()))
+}
+
+// collectLines scans the rows of a lineCols query into Lines (an empty,
+// non-nil slice when there are none).
+func collectLines(rows pgx.Rows, err error) ([]Line, error) {
 	if err != nil {
 		return nil, err
 	}

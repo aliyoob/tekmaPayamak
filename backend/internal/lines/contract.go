@@ -91,3 +91,14 @@ type Directory interface {
 	// implements providers.InboundPuller.
 	ListInbound(ctx context.Context, q db.Querier, providerAccountID string) ([]Line, error)
 }
+
+// TenantLister is an optional extension of Directory: callers type-assert
+// a Directory to it (the Public API's GET /v1/lines does, and answers 501
+// without it). lines.Service implements it.
+type TenantLister interface {
+	// ListForTenant returns the lines tenantID may send from right now —
+	// exactly the ones ResolveForTenant accepts: its dedicated lines and
+	// the shared ones, active and not past their expiry, SMS and voice —
+	// ordered by Number; an empty slice when there are none.
+	ListForTenant(ctx context.Context, q db.Querier, tenantID string) ([]Line, error)
+}

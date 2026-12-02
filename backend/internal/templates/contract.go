@@ -74,3 +74,13 @@ type Directory interface {
 	// then skips that account for template sends).
 	ProviderRef(ctx context.Context, q db.Querier, templateID, providerAccountID string) (string, error)
 }
+
+// TenantLister is an optional extension of Directory: callers type-assert
+// a Directory to it (the Public API's GET /v1/templates does, and answers
+// 501 without it). templates.Service implements it.
+type TenantLister interface {
+	// ListForTenant returns tenantID's templates in every status, oldest
+	// first; an empty slice when there are none (also for a tenantID that
+	// is not a UUID). Callers check CheckParams before sending.
+	ListForTenant(ctx context.Context, q db.Querier, tenantID string) ([]Template, error)
+}

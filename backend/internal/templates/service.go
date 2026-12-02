@@ -75,7 +75,10 @@ type Service struct {
 	clock clock.Clock
 }
 
-var _ Directory = (*Service)(nil)
+var (
+	_ Directory    = (*Service)(nil)
+	_ TenantLister = (*Service)(nil)
+)
 
 // NewService returns a Service.
 func NewService(pool *pgxpool.Pool, clk clock.Clock) *Service {
@@ -344,6 +347,27 @@ func (s *Service) Get(ctx context.Context, q db.Querier, tenantID, templateID st
 		return Template{}, ErrNotFound
 	}
 	return r.Template, nil
+}
+
+// ListForTenant implements TenantLister.
+func (s *Service) ListForTenant(ctx context.Context, q db.Querier, tenantID string) ([]Template, error) {
+	tid, err := uuid.Parse(tenantID)
+	if err != nil {
+		return []Template{}, nil
+	}
+	rows, err := q.Query(ctx, `SELECT `+cols+` FROM templates WHERE tenant_id = $1 ORDER BY created_at, id`, tid)
+	if err != nil {
+		return nil, err
+	}
+	recs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Record, error) { return scan(r) })
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Template, len(recs))
+	for i, r := range recs {
+		out[i] = r.Template
+	}
+	return out, nil
 }
 
 // ProviderRef implements Directory.
