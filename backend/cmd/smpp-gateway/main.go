@@ -81,10 +81,10 @@ func run(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("start workers: %w", err)
 	}
 
-	// GATEWAY_METRICS_ADDR is this binary's reserved variable (CLAUDE.md,
-	// Local dev); read here until platform/config carries it.
+	// GATEWAY_METRICS_ADDR (Cfg.GatewayMetricsAddr, validated by
+	// platform/config; optional).
 	metricsDone := make(chan error, 1)
-	if addr := os.Getenv("GATEWAY_METRICS_ADDR"); addr != "" && a.SMPP() != nil {
+	if addr := a.Cfg.GatewayMetricsAddr; addr != "" && a.SMPP() != nil {
 		go func() {
 			metricsDone <- serve.HTTP(ctx, log, "gateway-metrics", addr, a.SMPP().Handler(), 3*time.Second)
 		}()

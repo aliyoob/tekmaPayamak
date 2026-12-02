@@ -144,9 +144,8 @@ Branch `claude/smpp-connector-e09583`. Owner of `internal/providers/smpp/**`,
 
 ### integrator
 
-- `GATEWAY_METRICS_ADDR` is read with `os.Getenv` in `cmd/smpp-gateway` (reserved name,
-  CLAUDE.md "binaries read their own reserved variable"); please add it to
-  `platform/config` if it should be validated like the other addresses.
+- ~~`GATEWAY_METRICS_ADDR` is read with `os.Getenv` in `cmd/smpp-gateway`~~ — done: it is
+  `Cfg.GatewayMetricsAddr` (validated by `platform/config`), read by `cmd/smpp-gateway`.
 - `wire_smpp.go` keeps the process's `*smpp.Runtime` in a package-level map keyed by
   `*App` and exposes `a.SMPP()` (status/metrics handler for the gateway main), to avoid
   touching `app.go`. An `App.SMPP` field would be cleaner.

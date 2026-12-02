@@ -219,7 +219,13 @@ func TestAPIKeys(t *testing.T) {
 	if p, err := dir.AuthenticateAPIKey(ctx, testSecret, netip.MustParseAddr("192.0.2.1")); err != nil || p.Live {
 		t.Fatalf("auth test: %+v %v", p, err)
 	}
-	for _, bad := range []string{"", "sk_live_", secret[:len(secret)-1] + "x", strings.Replace(secret, "sk_live_", "sk_test_", 1), "pk_live_" + secret[8:]} {
+	// Change the last character to one it is not, so the bad key never
+	// equals the real one (a fixed "x" did whenever the secret ended in x).
+	flipped := secret[:len(secret)-1] + "x"
+	if strings.HasSuffix(secret, "x") {
+		flipped = secret[:len(secret)-1] + "y"
+	}
+	for _, bad := range []string{"", "sk_live_", flipped, strings.Replace(secret, "sk_live_", "sk_test_", 1), "pk_live_" + secret[8:]} {
 		if _, err := dir.AuthenticateAPIKey(ctx, bad, netip.MustParseAddr("203.0.113.7")); !errors.Is(err, tenant.ErrInvalidAPIKey) {
 			t.Errorf("%q: %v", bad, err)
 		}
