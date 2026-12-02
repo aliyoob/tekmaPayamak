@@ -32,19 +32,24 @@ Status when the build paused (2026-12-02). Everything below is committed on
 `GET /portal/v1/_dev/outbox?mobile=…|email=…` (dev/test only). Handler tests: `auth_login_test.go`,
 `auth_team_test.go`, `auth_developers_test.go` (incl. cross-account 404s).
 
+## Follow-ups done after the pause (2026-12-03)
+
+- Atomic signup: `tenant.Service.CreateTx(ctx, tx, in)` (`Create` wraps it); signup inserts user, account,
+  owner membership, session and audit entries in one transaction (`TestSignupRollsBackTogether`).
+- Uploads on mounted admin routes: `a.AddAdminUploadRoute(method, pattern)` (`internal/app/admin_uploads.go`);
+  the Admin API gate gives multipart requests to those routes the upload limit (10 MiB file + fields) instead of
+  1 MiB. The support wiring must call `a.AddAdminUploadRoute(http.MethodPost, "/support/attachments")` next to its
+  `AddAdminRoutes("support", …)`; kyc.yaml has no multipart operation today (same call if it gets one).
+- Demo seed: `go run ./cmd/api seed-portal [-pishgamsim URL] [-out .env.demo.local]` (dev/test only,
+  idempotent, test runs it twice). Writes `NOTIFY_SYSTEM_TENANT_ID` and the demo credentials to the gitignored
+  `backend/.env.demo.local` (root `.gitignore` `.env.*`).
+
 ## Left to do
 
-1. **Spec typo in the messaging tag blocks every portal handler test**: `SmsSendRequest.sendAt` description
-   `Schedule (future, at most 30 days).` is an unquoted flow-mapping value with a comma → kin-openapi
-   "extra sibling fields" when `NewServer` loads the spec. Owner: messaging agent (quote it, regenerate portalgen).
-   I fixed the same bug in `Notification.link` (my tag). Until then my handler tests were run with a
-   `go test -overlay` that swaps in a portalgen generated from a patched copy of the spec.
-2. Request for the orchestrator: `tenant.Service.CreateTx(ctx, tx, in)` would make signup fully atomic; today the
-   user row's tx is held open while `tenant.Service.Create` commits, and a failed signup closes the orphan tenant.
-3. Not done / deferred: SMTP transport for email; WebOTP/autofill; `markNotificationsRead` is not audited (UI
+1. Not done / deferred: SMTP transport for email; WebOTP/autofill; `markNotificationsRead` is not audited (UI
    state); login alert "new device" = user agent never seen for the user; the 2FA "enforced by the owner for all
    members" option of plan §5 (no spec field yet); the CAPTCHA / progressive delay of plan §5 (only the hard limits).
-4. Run the full `make check` / integration suite (only my packages were run).
+2. Run the full `make check` / integration suite (only my packages were run).
 
 ## Gotchas
 
