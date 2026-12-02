@@ -135,19 +135,18 @@ Public / admin API
 - Rate limit per API key in process: 20 req/s, burst 40 (`RateLimit-*` headers, 429 + `Retry-After`).
   Client IP = TCP peer (no `X-Forwarded-For` trust yet). Body limit 1 MiB. The generated decoder
   ignores unknown JSON fields (unlike `httpx.DecodeJSON`).
-- `/v1/lines`, `/v1/templates` use optional `ListForTenant` methods (see requests); 501 when the
-  directory lacks them. `/v1/voice/*` and `channel=voice` → 501 `not_implemented`.
+- `/v1/lines`, `/v1/templates` type-assert the optional contract extensions `lines.TenantLister` /
+  `templates.TenantLister` (core implements both); 501 when a directory lacks them.
+  `/v1/voice/*` and `channel=voice` → 501 `not_implemented`.
 - Admin permissions: reads `messages.read`; cancel/resolve/replay `messages.manage`;
   blacklist/opt-outs/content rules `moderation.review`; routing `providers.read`/`providers.manage`;
   webhook endpoints `tenants.read`/`tenants.write`.
 
 ## Requests to other owners
 
-- **core — optional list methods** (additive; publicapi type-asserts them):
-  `lines.Directory`: `ListForTenant(ctx, q db.Querier, tenantID string) ([]lines.Line, error)`
-  (owned + shared active lines, by number); `templates.Directory`:
-  `ListForTenant(ctx, q db.Querier, tenantID string) ([]templates.Template, error)`.
-  Consider adding them to the contracts.
+- **core — optional list methods:** done after the merge as `lines.TenantLister` and
+  `templates.TenantLister` (`ListForTenant`); publicapi type-asserts those contract interfaces and
+  the end-to-end test checks both listings.
 - **core — ledger conformance:** done after the merge: `billing.PGLedger` passes
   `devcore.RunLedgerSuite` (`internal/billing/devcore_suite_test.go`) besides core's own
   `billingtest` suite; no contract difference was found. Messaging relies on: per-(hold, kind) ref

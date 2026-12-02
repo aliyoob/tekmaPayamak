@@ -216,10 +216,10 @@ func TestEndToEnd(t *testing.T) {
 	if counts := reqv["statusCounts"].(map[string]any); counts["DELIVERED"].(float64) != 2 {
 		t.Fatalf("request progress = %v", reqv)
 	}
-	checkListing(t, c, "/v1/lines", hasLister[lineLister](a.Lines), func(it map[string]any) bool {
+	checkListing(t, c, "/v1/lines", func(it map[string]any) bool {
 		return it["number"] == "50004000" && it["shared"] == false
 	})
-	checkListing(t, c, "/v1/templates", hasLister[templateLister](a.Templates), func(it map[string]any) bool {
+	checkListing(t, c, "/v1/templates", func(it map[string]any) bool {
 		return it["id"] == otp.ID && it["status"] == "approved" && it["paramCount"] == float64(1)
 	})
 
@@ -428,27 +428,12 @@ func TestEndToEndFailoverAndAmbiguous(t *testing.T) {
 	}
 }
 
-// hasLister reports whether a core directory implements the optional
-// ListForTenant extension the Public API type-asserts (lineLister,
-// templateLister; requested from core in docs/handoff/messaging.md).
-func hasLister[L any](dir any) bool {
-	_, ok := dir.(L)
-	return ok
-}
-
-// checkListing checks a tenant listing (GET /v1/lines, /v1/templates):
-// exactly one item, matching want, when the core directory implements
-// ListForTenant, and 501 not_implemented until it does.
-func checkListing(t *testing.T, c client, path string, implemented bool, want func(item map[string]any) bool) {
+// checkListing checks a tenant listing (GET /v1/lines, /v1/templates,
+// served through the core directories' lines.TenantLister /
+// templates.TenantLister): exactly one item, matching want.
+func checkListing(t *testing.T, c client, path string, want func(item map[string]any) bool) {
 	t.Helper()
 	resp, body := c.do(http.MethodGet, path, nil, nil)
-	if !implemented {
-		if resp.StatusCode != http.StatusNotImplemented || body["code"] != "not_implemented" {
-			t.Fatalf("%s without ListForTenant = %d %v", path, resp.StatusCode, body)
-		}
-		t.Logf("core directory has no ListForTenant: GET %s answers 501", path)
-		return
-	}
 	items, _ := body["items"].([]any)
 	if resp.StatusCode != http.StatusOK || len(items) != 1 || !want(items[0].(map[string]any)) {
 		t.Fatalf("%s = %d %v", path, resp.StatusCode, body)

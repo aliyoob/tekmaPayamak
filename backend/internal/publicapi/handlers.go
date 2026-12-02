@@ -16,7 +16,6 @@ import (
 	"tekmapayamak/internal/inbound"
 	"tekmapayamak/internal/lines"
 	"tekmapayamak/internal/messaging"
-	"tekmapayamak/internal/platform/db"
 	"tekmapayamak/internal/platform/httpx"
 	"tekmapayamak/internal/providers"
 	"tekmapayamak/internal/publicapi/publicgen"
@@ -31,18 +30,6 @@ type server struct {
 }
 
 var _ publicgen.StrictServerInterface = (*server)(nil)
-
-// Optional directory extensions core may implement (requested in
-// docs/handoff/messaging.md). Until the core directories in a.Lines /
-// a.Templates implement them, GET /v1/lines and /v1/templates answer 501
-// not_implemented.
-type lineLister interface {
-	ListForTenant(ctx context.Context, q db.Querier, tenantID string) ([]lines.Line, error)
-}
-
-type templateLister interface {
-	ListForTenant(ctx context.Context, q db.Querier, tenantID string) ([]templates.Template, error)
-}
 
 func principal(ctx context.Context, scope tenant.Scope) (tenant.APIKeyPrincipal, error) {
 	p, ok := tenant.APIKeyFrom(ctx)
@@ -339,7 +326,8 @@ func (s *server) ListLines(ctx context.Context, _ publicgen.ListLinesRequestObje
 	if err != nil {
 		return nil, err
 	}
-	ll, ok := s.app.Lines.(lineLister)
+	// Optional contract extension (lines.TenantLister): 501 without it.
+	ll, ok := s.app.Lines.(lines.TenantLister)
 	if !ok {
 		return nil, notImplemented("Line listing")
 	}
@@ -361,7 +349,8 @@ func (s *server) ListTemplates(ctx context.Context, _ publicgen.ListTemplatesReq
 	if err != nil {
 		return nil, err
 	}
-	tl, ok := s.app.Templates.(templateLister)
+	// Optional contract extension (templates.TenantLister): 501 without it.
+	tl, ok := s.app.Templates.(templates.TenantLister)
 	if !ok {
 		return nil, notImplemented("Template listing")
 	}
