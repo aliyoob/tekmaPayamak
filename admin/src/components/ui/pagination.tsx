@@ -68,7 +68,7 @@ function PaginationPrevious({
 }: React.ComponentProps<typeof PaginationLink> & { text?: string }) {
   return (
     <PaginationLink
-      aria-label="Go to previous page"
+      aria-label="صفحه قبل"
       size="default"
       className={cn("ps-1.5!", className)}
       {...props}
@@ -86,7 +86,7 @@ function PaginationNext({
 }: React.ComponentProps<typeof PaginationLink> & { text?: string }) {
   return (
     <PaginationLink
-      aria-label="Go to next page"
+      aria-label="صفحه بعد"
       size="default"
       className={cn("pe-1.5!", className)}
       {...props}
@@ -113,7 +113,7 @@ function PaginationEllipsis({
     >
       <MoreHorizontalIcon
       />
-      <span className="sr-only">More pages</span>
+      <span className="sr-only">صفحات بیشتر</span>
     </span>
   )
 }

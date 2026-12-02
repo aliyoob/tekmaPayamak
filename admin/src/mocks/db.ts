@@ -18,7 +18,6 @@ import type {
   ProviderAccount,
   ProviderBalanceSnapshot,
   ProviderCostVersion,
-  RoleName,
   Settings,
   StoredFile,
   TaxRate,
@@ -26,6 +25,9 @@ import type {
   Tenant,
   Topup,
 } from '@/api/core/model';
+import { DEMO_ACCOUNTS, MOCK_PASSWORD, MOCK_TEMP_PASSWORD } from './demo-accounts';
+
+export { DEMO_ACCOUNTS, MOCK_BAD_TOTP, MOCK_PASSWORD, MOCK_TEMP_PASSWORD } from './demo-accounts';
 
 export interface MockAdmin extends Admin {
   password: string;
@@ -76,27 +78,6 @@ export interface MockDb {
   challenges: Map<string, MockChallenge>;
   idempotency: Map<string, { body: string; status: number; response: unknown }>;
 }
-
-export const MOCK_PASSWORD = 'tekma-dev-pass';
-export const MOCK_TEMP_PASSWORD = 'Temp-Pass-2026';
-/** Any six digits work as a TOTP code in mock mode, except this one. */
-export const MOCK_BAD_TOTP = '000000';
-
-export interface DemoAccount {
-  email: string;
-  roles: RoleName[];
-  label: string;
-}
-
-export const DEMO_ACCOUNTS: DemoAccount[] = [
-  { email: 'admin@tekma.dev', roles: ['super_admin'], label: 'مدیر کل' },
-  { email: 'finance@tekma.dev', roles: ['finance'], label: 'مالی' },
-  { email: 'support@tekma.dev', roles: ['support'], label: 'پشتیبانی' },
-  { email: 'compliance@tekma.dev', roles: ['compliance'], label: 'بازبینی و انطباق' },
-  { email: 'ops@tekma.dev', roles: ['operations'], label: 'عملیات فنی' },
-  { email: 'readonly@tekma.dev', roles: ['read_only'], label: 'فقط‌خواندنی' },
-  { email: 'new@tekma.dev', roles: ['support'], label: 'ادمین جدید (رمز موقت + فعال‌سازی TOTP)' },
-];
 
 const DAY = 86_400_000;
 const iso = (t: number) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
