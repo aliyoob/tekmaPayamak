@@ -29,6 +29,7 @@ import { useState, type ClipboardEvent } from 'react';
 import { isApiError } from '@/api/fetcher';
 import { createContactGroup, deleteContactGroup, getListContactGroupsQueryKey, importContacts } from '@/api/generated/contacts/contacts';
 import type { ContactGroup, ContactImportResult } from '@/api/generated/model';
+import { ImportReport } from '@/features/contacts/import-report';
 import { errorMessage } from '@/lib/errors';
 import { filledRows, newRow, type AudienceMode, type FileGroup, type P2pRow, type SendDraft } from './draft';
 import { formatRecipientList, parseP2pRows, type ParsedRecipients } from './recipients';
@@ -294,43 +295,6 @@ function FileAudience({ fileGroup, onChange }: { fileGroup: FileGroup | null; on
       {error && <p className="text-[0.8125rem] text-destructive">{error}</p>}
       {report && !fileGroup && <ImportReport report={report} />}
       <p className="text-xs text-muted-foreground">مخاطبان فایل در دفترچه تلفن و یک گروه تازه ذخیره می‌شوند؛ ستون «نام» و فیلدهای سفارشی اختیاری‌اند.</p>
-    </div>
-  );
-}
-
-const IMPORT_REASON: Record<string, string> = { invalid_mobile: 'نامعتبر', landline: 'تلفن ثابت', foreign: 'خارجی', empty: 'خالی' };
-
-export function ImportReport({ report }: { report: ContactImportResult }) {
-  const stats = [
-    { label: 'ردیف', value: report.rows, cls: 'text-foreground' },
-    { label: 'جدید', value: report.created, cls: 'text-tone-green' },
-    { label: 'به‌روز', value: report.updated, cls: 'text-tone-sky' },
-    { label: 'تکراری', value: report.duplicates, cls: 'text-tone-amber' },
-    { label: 'نامعتبر', value: report.invalid, cls: 'text-tone-rose' },
-  ];
-  return (
-    <div className="flex flex-col gap-3 rounded-2xl border p-4">
-      <dl className="grid grid-cols-5 gap-2 text-center">
-        {stats.map((s) => (
-          <div key={s.label} className="flex flex-col gap-0.5">
-            <dd className={cn('text-lg font-black tabular-nums-fa', s.cls)}>{formatNumber(s.value)}</dd>
-            <dt className="text-[0.6875rem] text-muted-foreground">{s.label}</dt>
-          </div>
-        ))}
-      </dl>
-      {report.issues.length > 0 && (
-        <ul className="flex flex-col divide-y rounded-xl border text-xs">
-          {report.issues.slice(0, 5).map((i) => (
-            <li key={i.row} className="flex items-center justify-between gap-3 px-3 py-2">
-              <span className="text-muted-foreground">ردیف {toPersianDigits(i.row)}</span>
-              <span dir="ltr" className="min-w-0 flex-1 truncate font-mono">
-                {i.value || '—'}
-              </span>
-              <span className="text-tone-rose">{IMPORT_REASON[i.reason] ?? i.reason}</span>
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   );
 }

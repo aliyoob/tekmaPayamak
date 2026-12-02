@@ -25,7 +25,7 @@ export function CodeBlock({ code, label = 'کد', className }: { code: string; l
           onClick={() => void copy(code)}
           aria-label={copied ? 'کپی شد' : `کپی ${label}`}
           className={cn(
-            'absolute top-2.5 left-2.5 grid size-8 place-items-center rounded-lg transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/40 [&_svg]:size-4',
+            'absolute top-2.5 right-2.5 grid size-8 place-items-center rounded-lg transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/40 [&_svg]:size-4',
             copied ? 'bg-tone-green/20 text-[oklch(0.85_0.13_162)]' : 'bg-white/8 text-white/70 hover:bg-white/15 hover:text-white',
           )}
         >
