@@ -64,15 +64,20 @@ type KYCStatus string
 
 const (
 	KYCNotSubmitted KYCStatus = "not_submitted" // no documents uploaded yet
+	KYCChecking     KYCStatus = "checking"      // automatic inquiries running (portal KYC)
 	KYCPending      KYCStatus = "pending"       // documents uploaded, awaiting review
 	KYCVerified     KYCStatus = "verified"      // approved by an admin with tenants.kyc
 	KYCRejected     KYCStatus = "rejected"      // rejected; the tenant may resubmit (→ pending)
 )
 
+// Level1DailyLimit caps the default daily limit of tenants below KYC level
+// 2 (plan §4.2: shared line, low limit). An admin override replaces it.
+const Level1DailyLimit = 2000
+
 // Valid reports whether k is a defined KYCStatus.
 func (k KYCStatus) Valid() bool {
 	switch k {
-	case KYCNotSubmitted, KYCPending, KYCVerified, KYCRejected:
+	case KYCNotSubmitted, KYCChecking, KYCPending, KYCVerified, KYCRejected:
 		return true
 	}
 	return false
@@ -100,10 +105,16 @@ type Tenant struct {
 	Name      string
 	Status    Status
 	KYCStatus KYCStatus
+	// KYCLevel is the verification level reached (docs/customer-panel-plan.md
+	// §4.2): 0 signup only, 1 automatic basic checks, 2 full. Verified
+	// tenants have level >= 1. Messaging requires level 2 for advertising
+	// lines (code kyc_level_required).
+	KYCLevel int
 	// DailyMessageLimit is the effective maximum number of messages
 	// (recipients, not parts) the tenant may submit per Tehran calendar day:
 	// the tenant's override when set, otherwise the system default
-	// (settings.Settings.DefaultDailyMessageLimit). Core always returns
+	// (settings.Settings.DefaultDailyMessageLimit), capped at
+	// Level1DailyLimit while KYCLevel < 2. Core always returns
 	// > 0; 0 (only possible from partial fakes) means no limit is enforced.
 	DailyMessageLimit int64
 	// MaxTPS is the effective maximum submit rate (messages per second)

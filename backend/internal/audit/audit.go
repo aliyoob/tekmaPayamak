@@ -21,6 +21,9 @@ const (
 	ActorAdmin  ActorType = "admin"
 	ActorSystem ActorType = "system"
 	ActorAPIKey ActorType = "api_key"
+	// ActorCustomer is a customer portal user acting in one account
+	// (Actor.TenantID).
+	ActorCustomer ActorType = "customer"
 )
 
 // Actor is the performer of the actions recorded while handling one
@@ -32,6 +35,10 @@ type Actor struct {
 	Name      string
 	IP        string
 	RequestID string
+	// TenantID is the customer account the actor acts in (customer portal
+	// users); Record stores it as the entry's account unless the Entry
+	// names one.
+	TenantID string
 }
 
 type actorKey struct{}
@@ -58,6 +65,10 @@ type Entry struct {
 	EntityID   string
 	Before     any
 	After      any
+	// TenantID is the customer account the change concerns ("" = the
+	// actor's TenantID, if any). The portal's account activity log lists
+	// entries by it.
+	TenantID string
 }
 
 // Record appends e for the actor in ctx, using q (normally the
@@ -72,12 +83,20 @@ func Record(ctx context.Context, q db.Querier, now time.Time, e Entry) error {
 	if err != nil {
 		return fmt.Errorf("audit: after: %w", err)
 	}
+	tenantID := e.TenantID
+	if tenantID == "" {
+		tenantID = a.TenantID
+	}
+	var tid any
+	if u, err := uuid.Parse(tenantID); err == nil {
+		tid = u
+	}
 	_, err = q.Exec(ctx, `
 		INSERT INTO audit_logs (id, actor_type, actor_id, actor_name, action, entity_type, entity_id,
-		                        before, after, ip, request_id, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		                        before, after, ip, request_id, created_at, tenant_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
 		ids.New(), string(a.Type), nullStr(a.ID), nullStr(a.Name), e.Action, e.EntityType, nullStr(e.EntityID),
-		before, after, nullStr(a.IP), nullStr(a.RequestID), now.UTC())
+		before, after, nullStr(a.IP), nullStr(a.RequestID), now.UTC(), tid)
 	if err != nil {
 		return fmt.Errorf("audit: insert: %w", err)
 	}
