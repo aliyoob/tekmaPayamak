@@ -654,7 +654,11 @@ paths:
       operationId: lookupPostalCode
       x-permission: kyc.manage
       summary: Address of a postal code (for the user to confirm)
-      description: 422 `postal_invalid` for an unknown code; 429 `rate_limited` (20 per hour per account).
+      description: |
+        422 `postal_invalid` for an unknown code; 429 `rate_limited` (20 per
+        hour per account); 409 `inquiry_unavailable` when no inquiry provider
+        is configured (enter the address by review instead); 502
+        `gateway_error` when the provider did not answer.
       requestBody:
         required: true
         content:
@@ -669,8 +673,10 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '502': { $ref: '#/components/responses/BadGateway' }
         default: { $ref: '#/components/responses/Problem' }
 
   /kyc/person:
@@ -686,9 +692,13 @@ paths:
         `verified` (level 1), `pending` (manual review, e.g. Shahkar mismatch)
         or `rejected` with a reason code. Poll GET /kyc. 422
         `invalid_national_code` (checksum), `invalid_birth_date`,
-        `consent_required`; 409 `kyc_in_progress` while checking, 409
-        `kyc_already_verified` at level >= 1; 429 `kyc_attempts_exceeded` (3
-        per day per account and per national code).
+        `under_age` (younger than 18 by the given birth date; nothing is
+        queried), `postal_invalid`, `consent_required`; 409
+        `kyc_in_progress` while checking, 409 `kyc_already_verified` at level
+        >= 1, 409 `kyc_in_review` while the case waits for an admin; 429
+        `kyc_attempts_exceeded` (3 per day per account and per national
+        code). Without an inquiry provider the status becomes `pending`
+        (manual review) at once.
       requestBody:
         required: true
         content:
@@ -719,9 +729,14 @@ paths:
         signatories) in the background. A dissolved or inactive company is
         rejected (`company_inactive`). If the representative's verified
         national code is not a signatory, the official gazette and an
-        introduction letter are required (step `documents`). 409
-        `not_company_account` for an individual account; 422
-        `invalid_company_id`.
+        introduction letter are required (step `documents`). The account's
+        KYC status does not change (it stays `verified`): the `company` step
+        shows the progress. 409 `not_company_account` for an individual
+        account, `level1_required` before the representative's level 1,
+        `kyc_in_progress` while the check runs, `kyc_already_verified` when
+        the company is verified or the account is at level 2,
+        `kyc_in_review`; 422 `invalid_company_id` (checksum); 429
+        `kyc_attempts_exceeded` (3 per day).
       requestBody:
         required: true
         content:
@@ -747,7 +762,11 @@ paths:
       operationId: startLiveness
       x-permission: kyc.manage
       summary: Start a liveness check for level 2
-      description: 409 `level1_required` before level 1.
+      description: |
+        409 `level1_required` before level 1, `liveness_passed` once passed,
+        `kyc_already_verified` at level 2, `liveness_unavailable` when the
+        provider offers no liveness check (take the documents path); 429
+        `rate_limited` (3 sessions per day); 502 `gateway_error`.
       responses:
         '201':
           description: A session with the phrase to read.
@@ -758,6 +777,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+        '502': { $ref: '#/components/responses/BadGateway' }
         default: { $ref: '#/components/responses/Problem' }
 
   /kyc/liveness/sessions/{livenessId}:
@@ -769,8 +789,11 @@ paths:
       summary: Upload the selfie video or photo of a liveness session
       description: |
         The provider compares it with the civil registry photo. A failed
-        check leaves the manual path (documents + review). 410
-        `liveness_expired`.
+        check leaves the manual path (documents + review). Passing, with the
+        commitment signed, grants level 2. 410 `liveness_expired`; 409
+        `liveness_completed` (already passed or failed); 422
+        `unsupported_file` (only webm, mp4, jpeg, png, detected from the
+        bytes); 502 `gateway_error`.
       requestBody:
         required: true
         content:
@@ -786,9 +809,11 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '410': { $ref: '#/components/responses/Gone' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+        '502': { $ref: '#/components/responses/BadGateway' }
         default: { $ref: '#/components/responses/Problem' }
 
   /kyc/documents:
@@ -811,7 +836,10 @@ paths:
       operationId: uploadKycDocument
       x-permission: kyc.manage
       summary: Upload a KYC document (JPEG, PNG or PDF, at most 10 MB)
-      description: 422 `unsupported_file`; 409 `kyc_already_verified` at level 2.
+      description: |
+        The type is detected from the bytes (never the declared header). 422
+        `unsupported_file`; 409 `kyc_already_verified` at level 2, 409
+        `too_many_documents` (30 per account).
       requestBody:
         required: true
         content:
@@ -870,7 +898,10 @@ paths:
       description: |
         Call with no body first: the code is sent and a challenge returned
         (202). Then call with `challengeId` and `code` (200). 401
-        `invalid_code` / `challenge_expired`; 409 `level1_required`.
+        `invalid_code` / `challenge_expired`; 409 `level1_required`,
+        `commitment_signed`; 429 `too_many_attempts` (resend too soon, or the
+        challenge locked by wrong codes); 503 `otp_unavailable`. Signing
+        with liveness passed grants level 2.
       requestBody:
         required: false
         content:
@@ -903,8 +934,11 @@ paths:
       description: |
         Used for level 2 without a passed liveness check (documents + selfie),
         for company cases needing documents, and after a Shahkar mismatch.
-        409 `kyc_incomplete` with the missing steps in `detail` (e.g. no
-        documents, commitment not signed); 409 `kyc_in_review`.
+        At level 0 the status becomes `pending`; at level 1 it stays
+        `verified` and the level-2 `review` step becomes `waiting`. 409
+        `kyc_incomplete` with the missing steps in `detail` (`missing:
+        commitment, documents.selfie, …`); 409 `kyc_in_review`,
+        `kyc_in_progress`, `kyc_already_verified` at level 2.
       responses:
         '200':
           description: In review (`pending`).
@@ -996,9 +1030,13 @@ paths:
       x-permission: wallet.pay
       summary: Start an online top-up; redirect the browser to `redirectUrl`
       description: |
-        Needs KYC level 1 (409 `kyc_required`). 422 `amount_out_of_range`
-        (Wallet.topupMin..topupMax); 422 `daily_topup_limit` for new accounts
-        (plan §10); 502 `gateway_error` when the gateway refuses to start.
+        Needs KYC level 1 (409 `kyc_required`). 409 `gateway_unavailable`
+        when online payment is off (report a bank transfer instead). 422
+        `amount_out_of_range` (Wallet.topupMin..topupMax); 422
+        `daily_topup_limit` for new accounts (plan §10); 422
+        `idempotency_key_reused` (same key, another amount); 429
+        `rate_limited` (10 per hour); 502 `gateway_error` when the gateway
+        refuses to start.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1089,8 +1127,11 @@ paths:
       x-permission: wallet.pay
       summary: Report a bank transfer with its receipt for review
       description: |
-        Upload the receipt first (/topups/receipts). Two admins review it
-        (four-eyes). 409 `duplicate_reference`; 422 `validation_failed`.
+        Upload the receipt first (/topups/receipts). An admin reviews it (the
+        requester never approves their own request). 409
+        `duplicate_reference`; 422 `validation_failed` (receiptFileId not a
+        receipt of this account, or already used; paidAt in the future or
+        older than 90 days), `idempotency_key_reused`.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -1117,6 +1158,7 @@ paths:
       operationId: uploadTopupReceipt
       x-permission: wallet.pay
       summary: Upload a transfer receipt (JPEG, PNG or PDF, at most 10 MB)
+      description: 422 `unsupported_file` (type detected from the bytes); 429 `rate_limited` (20 per hour).
       requestBody:
         required: true
         content:
@@ -1133,6 +1175,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '413': { $ref: '#/components/responses/PayloadTooLarge' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
         default: { $ref: '#/components/responses/Problem' }
 
   /invoices:
@@ -2834,6 +2877,10 @@ components:
     KycState:
       type: object
       required: [level, status, accountType, steps, person, company, address, rejection, attemptsLeft, commitmentSigned, livenessPassed, documents]
+      description: |
+        `status` is the account's KYC status. An active account stays
+        `verified` while its company check or level-2 review runs; those show
+        as the `company` / `review` steps (`waiting`).
       properties:
         level: { $ref: '#/components/schemas/KycLevel' }
         status: { $ref: '#/components/schemas/KycStatus' }
