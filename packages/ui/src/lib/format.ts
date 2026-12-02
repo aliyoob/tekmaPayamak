@@ -5,7 +5,7 @@
  * Pure functions (no React): safe in server components, tests and mocks.
  * Every function accepts null/undefined and renders «—» for it.
  */
-import { JALALI_MONTHS, TEHRAN_TZ, toJalali } from './jalali';
+import { JALALI_MONTHS, TEHRAN_TZ, toJalali, type JalaliDay } from './jalali';
 
 export { TEHRAN_TZ } from './jalali';
 
@@ -193,6 +193,13 @@ export function formatIsoDay(isoDate: Maybe<string>, opts: { year?: boolean } = 
   const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12));
   const j = toJalali(d);
   return `${toPersianDigits(j.jd)} ${JALALI_MONTHS[j.jm - 1]}${opts.year ? ` ${toPersianDigits(j.jy)}` : ''}`;
+}
+
+/** A Jalali calendar day → «۱۲ آذر ۱۴۰۵» (`year: false` → «۱۲ آذر»). */
+export function formatJalaliDay(j: Maybe<JalaliDay>, opts: { year?: boolean } = {}): string {
+  if (!j) return EMPTY;
+  const { year = true } = opts;
+  return `${toPersianDigits(j.jd)} ${JALALI_MONTHS[j.jm - 1]}${year ? ` ${toPersianDigits(j.jy)}` : ''}`;
 }
 
 const relativeFmt = new Intl.RelativeTimeFormat('fa', { numeric: 'auto' });

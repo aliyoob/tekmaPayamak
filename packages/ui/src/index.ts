@@ -47,6 +47,7 @@ export * from './components/file-drop';
 export * from './components/confirm-dialog';
 export * from './components/data-table';
 export * from './components/charts';
+export * from './components/jalali-date-picker';
 export * from './components/app-shell';
 export * from './components/topbar';
 export * from './components/account-switcher';

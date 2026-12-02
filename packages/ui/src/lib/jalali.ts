@@ -188,3 +188,31 @@ export function jalaliWeekday(j: JalaliDay): number {
   // JDN mod 7: 0 = Monday … 5 = Saturday.
   return mod(j2d(j.jy, j.jm, j.jd) + 2, 7);
 }
+
+/** Sort key of a Jalali day (YYYYMMDD as a number). */
+export function jalaliKey(j: JalaliDay): number {
+  return j.jy * 10000 + j.jm * 100 + j.jd;
+}
+
+/** <0, 0 or >0 like a comparator. */
+export function compareJalali(a: JalaliDay, b: JalaliDay): number {
+  return jalaliKey(a) - jalaliKey(b);
+}
+
+export function sameJalaliDay(a: JalaliDay | null | undefined, b: JalaliDay | null | undefined): boolean {
+  return !!a && !!b && a.jy === b.jy && a.jm === b.jm && a.jd === b.jd;
+}
+
+/** A range of whole Tehran days; `to` is inclusive (null while picking). */
+export interface JalaliRange {
+  from: JalaliDay;
+  to: JalaliDay | null;
+}
+
+/**
+ * The API's `from`/`to` instants for a day range: from = start of the first
+ * day, to = start of the day after the last one (exclusive bound).
+ */
+export function jalaliRangeToInstants(r: JalaliRange): { from: Date; to: Date } {
+  return { from: jalaliToDate(r.from), to: jalaliToDate(addJalaliDays(r.to ?? r.from, 1)) };
+}
