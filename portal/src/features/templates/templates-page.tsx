@@ -162,7 +162,7 @@ function TemplateCard({ template: t, canManage, onTest, onSnippet }: { template:
               API
             </Button>
           )}
-          {approved && canManage && (
+          {approved && canManage && t.kind === 'otp' && (
             <Button variant="soft" size="sm" onClick={onTest}>
               <Send className="rtl:-scale-x-100" />
               ارسال آزمایشی
