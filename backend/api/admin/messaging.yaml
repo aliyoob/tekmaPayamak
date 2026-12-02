@@ -1,0 +1,1336 @@
+openapi: 3.0.3
+info:
+  title: tekmaPayamak Admin API — messaging
+  version: 0.1.0
+  description: |
+    Messaging part of the internal Admin API (/admin/v1): messages and their
+    timelines, send-request progress and cancellation, the AMBIGUOUS
+    resolution queue, inbound messages, blacklist and opt-outs, content rules,
+    routing rules and circuit breakers, and customer webhook endpoints and
+    deliveries. Owner: messaging session. Served by cmd/api on ADMIN_ADDR,
+    mounted with `a.AddAdminRoutes("messaging", …)` inside core's
+    authenticated admin router; the Go server is generated with oapi-codegen
+    (strict server, `nullable-type: true`) into
+    internal/messaging/msgadmin/msgadmingen.
+
+    This file is self-contained for code generation: it copies `Problem` and
+    `ProblemFieldError` from core.yaml and uses `x-permission` values only from
+    core.yaml's `Permission` enum. All conventions of core.yaml apply:
+    - Auth: the `tekma_admin_session` cookie (plus `X-CSRF-Token` on non-GET
+      requests), established through core's /auth endpoints.
+    - Authorization: every operation carries `x-permission`, the single
+      Permission the caller must hold. Missing it → 403 `forbidden`; no
+      session → 401 `unauthorized`.
+    - Errors: `application/problem+json` (Problem) with a stable `code`: 400
+      `invalid_json` / `invalid_request`, 404 `not_found`, 409 (code on the
+      operation), 413 `payload_too_large`, 422 `validation_failed` (with
+      `errors[]`) or a documented domain code.
+    - PATCH bodies have three states per field: absent = unchanged, `null` =
+      clear (only for fields marked nullable), value = set.
+    - Money: integer rial (`format: int64`). Time: RFC 3339 UTC. IDs: UUID.
+      Phone numbers in responses are canonical `989XXXXXXXXX`; inputs accept
+      the usual Iranian forms and are normalized.
+    - Lists: `{items, nextCursor}`; paginated lists take `?limit=&cursor=`,
+      `nextCursor` is null on the last page and always null for bounded lists.
+servers:
+  - url: /admin/v1
+security:
+  - session: []
+tags:
+  - name: messages
+    description: Messages, timelines, send requests and the AMBIGUOUS queue.
+  - name: inbound
+    description: Messages received on our lines (MO).
+  - name: compliance
+    description: Global blacklist, per-tenant opt-outs and content rules.
+  - name: routing
+    description: Routing rules and circuit breakers.
+  - name: webhooks
+    description: Customer webhook endpoints and delivery attempts.
+
+paths:
+  # ------------------------------------------------------------ messages
+  /messages:
+    get:
+      tags: [messages]
+      operationId: listMessages
+      summary: Search messages, newest first
+      x-permission: messages.read
+      parameters:
+        - $ref: '#/components/parameters/TenantIdQuery'
+        - { name: requestId, in: query, schema: { type: string, format: uuid } }
+        - { name: recipient, in: query, description: Any accepted phone form., schema: { type: string } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/MessageStatus' } }
+        - $ref: '#/components/parameters/AccountIdQuery'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Messages.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminMessageList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /messages/{messageId}:
+    get:
+      tags: [messages]
+      operationId: getMessage
+      summary: One message with its body and full status timeline
+      description: The timeline carries the raw provider codes of every transition.
+      x-permission: messages.read
+      parameters:
+        - $ref: '#/components/parameters/MessageId'
+      responses:
+        '200':
+          description: The message.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminMessageDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /messages/{messageId}/resolve:
+    post:
+      tags: [messages]
+      operationId: resolveAmbiguousMessage
+      summary: Resolve an AMBIGUOUS message
+      description: |
+        An AMBIGUOUS message may or may not have reached the provider (e.g. a
+        timeout after sending to a provider without idempotency). Its credit
+        stays reserved until an operator decides:
+        - `failed`: it was not sent → FAILED, the reservation is released;
+        - `resend`: send it again → QUEUED (the reservation stays; a
+          duplicate is possible if it had in fact been sent);
+        - `sent`: it was sent → SUBMITTED, the reservation is captured and
+          delivery reports are polled when the provider batch is known.
+        409 `not_ambiguous` when the message is not AMBIGUOUS (e.g. a delivery
+        report resolved it meanwhile).
+      x-permission: messages.manage
+      parameters:
+        - $ref: '#/components/parameters/MessageId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AmbiguousResolution' }
+      responses:
+        '200':
+          description: The message after the decision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminMessage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /ambiguous-messages:
+    get:
+      tags: [messages]
+      operationId: listAmbiguousMessages
+      summary: The AMBIGUOUS resolution queue, oldest first
+      x-permission: messages.read
+      parameters:
+        - $ref: '#/components/parameters/TenantIdQuery'
+        - $ref: '#/components/parameters/AccountIdQuery'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: AMBIGUOUS messages.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminMessageList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /message-requests:
+    get:
+      tags: [messages]
+      operationId: listMessageRequests
+      summary: Send requests with progress, newest first
+      x-permission: messages.read
+      parameters:
+        - $ref: '#/components/parameters/TenantIdQuery'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Requests.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminMessageRequestList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /message-requests/{requestId}:
+    get:
+      tags: [messages]
+      operationId: getMessageRequest
+      summary: One send request with per-status counts
+      x-permission: messages.read
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: The request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminMessageRequest' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /message-requests/{requestId}/cancel:
+    post:
+      tags: [messages]
+      operationId: cancelMessageRequest
+      summary: Cancel the messages of a request that have not been submitted yet
+      description: |
+        Cancels every message still ACCEPTED, QUEUED or DEFERRED and releases
+        its reserved credit; messages already being submitted are not
+        affected. Repeating the call is harmless (`canceled: 0`). 409
+        `not_cancelable` when no message can be canceled and none was
+        canceled before.
+      x-permission: messages.manage
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Canceled.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CancelResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ------------------------------------------------------------ inbound
+  /inbound-messages:
+    get:
+      tags: [inbound]
+      operationId: listInboundMessages
+      summary: Inbound (MO) messages, newest first
+      x-permission: messages.read
+      parameters:
+        - $ref: '#/components/parameters/TenantIdQuery'
+        - { name: line, in: query, description: Our line number., schema: { type: string } }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Inbound messages.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminInboundMessageList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ------------------------------------------------------------ compliance
+  /blacklist:
+    get:
+      tags: [compliance]
+      operationId: listBlacklist
+      summary: Global blacklist, newest first
+      description: Blacklisted numbers receive no traffic except OTP.
+      x-permission: messages.read
+      parameters:
+        - { name: msisdn, in: query, description: Exact number (any accepted form)., schema: { type: string } }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Entries.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BlacklistList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [compliance]
+      operationId: addBlacklistEntry
+      summary: Add a number to the global blacklist
+      description: Idempotent (an existing entry is returned unchanged). 422 `validation_failed` for a number that is not an Iranian mobile.
+      x-permission: moderation.review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BlacklistCreate' }
+      responses:
+        '201':
+          description: Added.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BlacklistEntry' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /blacklist/{msisdn}:
+    delete:
+      tags: [compliance]
+      operationId: removeBlacklistEntry
+      summary: Remove a number from the global blacklist
+      x-permission: moderation.review
+      parameters:
+        - $ref: '#/components/parameters/MsisdnPath'
+      responses:
+        '204': { description: Removed. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /optouts:
+    get:
+      tags: [compliance]
+      operationId: listOptouts
+      summary: Per-tenant opt-outs (لغو۱۱ replies and manual entries), newest first
+      description: An opted-out number receives no advertising traffic from that tenant.
+      x-permission: messages.read
+      parameters:
+        - $ref: '#/components/parameters/TenantIdQuery'
+        - { name: msisdn, in: query, description: Exact number (any accepted form)., schema: { type: string } }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Opt-outs.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OptoutList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [compliance]
+      operationId: addOptout
+      summary: Opt a number out of a tenant's advertising traffic
+      description: Idempotent. 422 `validation_failed` for a number that is not an Iranian mobile.
+      x-permission: moderation.review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OptoutCreate' }
+      responses:
+        '201':
+          description: Added.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Optout' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /optouts/{tenantId}/{msisdn}:
+    delete:
+      tags: [compliance]
+      operationId: removeOptout
+      summary: Remove an opt-out
+      x-permission: moderation.review
+      parameters:
+        - $ref: '#/components/parameters/TenantIdPath'
+        - $ref: '#/components/parameters/MsisdnPath'
+      responses:
+        '204': { description: Removed. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /content-rules:
+    get:
+      tags: [compliance]
+      operationId: listContentRules
+      summary: Content rules (bounded list)
+      description: |
+        Rules are checked at intake, before pricing. `block` rejects the
+        request (422 `content_rejected` on the Public API); `review` accepts it
+        but flags it for moderation. `scope: advertising` applies only to
+        advertising lines. `keyword` matches case-insensitively after
+        normalizing Persian/Arabic letters and digits; `regex` uses Go RE2
+        syntax.
+      x-permission: messages.read
+      responses:
+        '200':
+          description: Rules.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContentRuleList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [compliance]
+      operationId: createContentRule
+      summary: Create a content rule
+      description: 422 `validation_failed` (e.g. a regex that does not compile, `errors[].field` = `pattern`).
+      x-permission: moderation.review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContentRuleCreate' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContentRule' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /content-rules/{ruleId}:
+    patch:
+      tags: [compliance]
+      operationId: updateContentRule
+      summary: Update a content rule
+      description: 422 `validation_failed` as for createContentRule.
+      x-permission: moderation.review
+      parameters:
+        - $ref: '#/components/parameters/RuleId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContentRuleUpdate' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContentRule' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [compliance]
+      operationId: deleteContentRule
+      summary: Delete a content rule
+      x-permission: moderation.review
+      parameters:
+        - $ref: '#/components/parameters/RuleId'
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ------------------------------------------------------------ routing
+  /routing-rules:
+    get:
+      tags: [routing]
+      operationId: listRoutingRules
+      summary: Routing rules, by priority (bounded list)
+      description: |
+        Rules only reorder or restrict the provider accounts already attached
+        to the sender line (Line.providerAccountIds in core.yaml); they never
+        add an account the line does not have. The enabled rule with the
+        lowest `priority` whose conditions all match (null = any) applies:
+        its `accountIds` come first, in order, followed by the line's other
+        accounts unless `exclusive`. Circuit-open accounts are tried last.
+      x-permission: providers.read
+      responses:
+        '200':
+          description: Rules.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoutingRuleList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [routing]
+      operationId: createRoutingRule
+      summary: Create a routing rule
+      description: 422 `validation_failed`; 422 `unknown_account` when an id in `accountIds` is not a provider account.
+      x-permission: providers.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoutingRuleCreate' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoutingRule' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /routing-rules/{ruleId}:
+    patch:
+      tags: [routing]
+      operationId: updateRoutingRule
+      summary: Update a routing rule
+      description: 422 `validation_failed` / `unknown_account` as for createRoutingRule.
+      x-permission: providers.manage
+      parameters:
+        - $ref: '#/components/parameters/RuleId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RoutingRuleUpdate' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoutingRule' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [routing]
+      operationId: deleteRoutingRule
+      summary: Delete a routing rule
+      x-permission: providers.manage
+      parameters:
+        - $ref: '#/components/parameters/RuleId'
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /routing/circuits:
+    get:
+      tags: [routing]
+      operationId: listCircuits
+      summary: Circuit breakers that are open, half-open or have recent failures (bounded list)
+      description: |
+        A breaker is keyed by (account, scope, subject): scope `account` =
+        the whole provider account (subject empty), `sender_line` = one line
+        on that account (subject = line number), `template` = one template
+        mapping (subject = template id), `capability` = one operation
+        (subject = submit kind). The account-scope state is also shown on
+        the provider account (core.yaml ProviderAccount.circuit).
+      x-permission: providers.read
+      responses:
+        '200':
+          description: Breakers.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CircuitList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /routing/circuits/reset:
+    post:
+      tags: [routing]
+      operationId: resetCircuit
+      summary: Close a circuit breaker by hand
+      description: Takes effect in every process within a few seconds. Resetting a closed or unknown breaker is a no-op.
+      x-permission: providers.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CircuitReset' }
+      responses:
+        '204': { description: Closed. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ------------------------------------------------------------ webhooks
+  /webhook-endpoints:
+    get:
+      tags: [webhooks]
+      operationId: listWebhookEndpoints
+      summary: Customer webhook endpoints, newest first
+      x-permission: tenants.read
+      parameters:
+        - $ref: '#/components/parameters/TenantIdQuery'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Endpoints.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpointList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [webhooks]
+      operationId: createWebhookEndpoint
+      summary: Create a webhook endpoint for a tenant
+      description: |
+        Deliveries follow the Standard Webhooks specification: headers
+        `webhook-id`, `webhook-timestamp` and `webhook-signature`
+        (`v1,<base64 HMAC-SHA256>` over `id.timestamp.body`, keyed with the
+        `whsec_…` secret). Failed deliveries are retried for up to 72 hours.
+        The secret is returned only here and by rotateWebhookSecret. 422
+        `validation_failed`, `invalid_url` (not an absolute https URL, or a
+        private/loopback host outside dev) or `invalid_events`.
+      x-permission: tenants.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebhookEndpointCreate' }
+      responses:
+        '201':
+          description: Created; the secret is shown once.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpointWithSecret' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /webhook-endpoints/{endpointId}:
+    get:
+      tags: [webhooks]
+      operationId: getWebhookEndpoint
+      summary: One webhook endpoint (without its secret)
+      x-permission: tenants.read
+      parameters:
+        - $ref: '#/components/parameters/EndpointId'
+      responses:
+        '200':
+          description: The endpoint.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpoint' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [webhooks]
+      operationId: updateWebhookEndpoint
+      summary: Update a webhook endpoint
+      description: 422 `validation_failed`, `invalid_url` or `invalid_events` as for createWebhookEndpoint.
+      x-permission: tenants.write
+      parameters:
+        - $ref: '#/components/parameters/EndpointId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebhookEndpointUpdate' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpoint' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [webhooks]
+      operationId: deleteWebhookEndpoint
+      summary: Delete a webhook endpoint
+      description: Pending deliveries to it are abandoned; past deliveries stay listed.
+      x-permission: tenants.write
+      parameters:
+        - $ref: '#/components/parameters/EndpointId'
+      responses:
+        '204': { description: Deleted. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /webhook-endpoints/{endpointId}/rotate-secret:
+    post:
+      tags: [webhooks]
+      operationId: rotateWebhookSecret
+      summary: Replace the signing secret (shown once)
+      x-permission: tenants.write
+      parameters:
+        - $ref: '#/components/parameters/EndpointId'
+      responses:
+        '200':
+          description: The new secret.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookSecret' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /webhook-deliveries:
+    get:
+      tags: [webhooks]
+      operationId: listWebhookDeliveries
+      summary: Webhook delivery attempts, newest first
+      x-permission: messages.read
+      parameters:
+        - { name: endpointId, in: query, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/TenantIdQuery'
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/WebhookDeliveryStatus' } }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Deliveries.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookDeliveryList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /webhook-deliveries/{deliveryId}/replay:
+    post:
+      tags: [webhooks]
+      operationId: replayWebhookDelivery
+      summary: Send a delivery's event again
+      description: |
+        Creates a new delivery with the same event id and payload (receivers
+        dedupe on `webhook-id`) and a fresh 72-hour retry series. 409
+        `endpoint_deleted` when the endpoint no longer exists.
+      x-permission: messages.manage
+      parameters:
+        - $ref: '#/components/parameters/DeliveryId'
+      responses:
+        '202':
+          description: The new delivery.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookDelivery' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: tekma_admin_session
+      description: HttpOnly session cookie set by /auth/totp/verify.
+
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      description: Page size.
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque `nextCursor` from the previous page.
+      schema: { type: string }
+    From:
+      name: from
+      in: query
+      description: Inclusive lower bound.
+      schema: { type: string, format: date-time }
+    To:
+      name: to
+      in: query
+      description: Exclusive upper bound.
+      schema: { type: string, format: date-time }
+    TenantIdQuery: { name: tenantId, in: query, schema: { type: string, format: uuid } }
+    AccountIdQuery: { name: accountId, in: query, description: Provider account., schema: { type: string, format: uuid } }
+    MessageId: { name: messageId, in: path, required: true, schema: { type: string, format: uuid } }
+    RequestId: { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
+    TenantIdPath: { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+    MsisdnPath: { name: msisdn, in: path, required: true, description: Any accepted phone form., schema: { type: string } }
+    RuleId: { name: ruleId, in: path, required: true, schema: { type: string, format: uuid } }
+    EndpointId: { name: endpointId, in: path, required: true, schema: { type: string, format: uuid } }
+    DeliveryId: { name: deliveryId, in: path, required: true, schema: { type: string, format: uuid } }
+
+  responses:
+    BadRequest:
+      description: '`invalid_json`: the body is not a single JSON value of the schema (`errors[].code` names the reason); `invalid_request`: a path/query/header parameter that does not parse.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: '`unauthorized` (no or expired session).'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: '`forbidden` (missing the operation''s x-permission; detail names it) or `password_change_required`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: '`not_found`: the resource in the path (or a referenced id) does not exist.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Conflicts with the current state; `code` is documented on the operation.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unprocessable:
+      description: '`validation_failed` with `errors[]`, or a domain code documented on the operation.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Problem:
+      description: Any other error (including 500 `internal`).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    # ------------------------------------------------------------ common
+    Problem:
+      type: object
+      description: RFC 9457 problem details (platform/httpx.WriteError).
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, description: 'https://docs.tekmapayamak.ir/errors/<code>' }
+        title: { type: string }
+        status: { type: integer }
+        code: { type: string, description: 'Stable machine code, e.g. invalid_credentials.' }
+        detail: { type: string }
+        instance: { type: string }
+        requestId: { type: string }
+        errors:
+          type: array
+          items: { $ref: '#/components/schemas/ProblemFieldError' }
+    ProblemFieldError:
+      type: object
+      required: [field, code, message]
+      properties:
+        field: { type: string, description: 'JSON field path in the request body, e.g. config.port.' }
+        code: { type: string }
+        message: { type: string }
+
+    MessageStatus:
+      type: string
+      description: Message lifecycle status (providers.Status; same values as core.yaml MessageStatus).
+      enum:
+        - ACCEPTED
+        - DEFERRED
+        - QUEUED
+        - SUBMITTING
+        - SUBMITTED
+        - QUEUED_AT_PROVIDER
+        - SENT_TO_OPERATOR
+        - DELIVERED
+        - UNDELIVERED
+        - EXPIRED
+        - UNKNOWN
+        - REJECTED_BLACKLIST
+        - REJECTED_CONTENT
+        - REJECTED_SENDER
+        - REJECTED_INVALID
+        - FAILED_PROVIDER
+        - FAILED
+        - AMBIGUOUS
+        - CANCELED
+    TrafficClass:
+      type: string
+      description: otp is sent first, then transactional, then bulk (advertising lines).
+      enum: [otp, transactional, bulk]
+    ChargeState:
+      type: string
+      description: |
+        Ledger state of the message's price: none (sandbox or nothing
+        reserved), held (reserved), captured (charged), released (reservation
+        returned), refunded (charged, then refunded), uncollected (the hold
+        closed before it could be captured; needs reconciliation).
+      enum: [none, held, captured, released, refunded, uncollected]
+    ErrorScope:
+      type: string
+      description: What a provider failure is about (providers.ErrorScope).
+      enum: [request, recipient, sender_line, template, capability, account]
+    Encoding:
+      type: string
+      enum: [gsm7, ucs2]
+    RequestKind:
+      type: string
+      enum: [sms, p2p, otp]
+    RequestSource:
+      type: string
+      enum: [api, panel]
+    Operator:
+      type: string
+      enum: [mci, irancell, rightel, mvno]
+
+    # ------------------------------------------------------------ messages
+    AdminMessage:
+      type: object
+      required: [id, requestId, tenantId, recipient, sender, status, trafficClass, parts, encoding, accountId, triedAccountIds, attempts, providerBatchRef, providerRef, errorCode, errorMessage, priceNet, priceVat, priceLevy, priceGross, cost, chargeState, sandbox, createdAt, statusAt, submittedAt, finalAt]
+      properties:
+        id: { type: string, format: uuid }
+        requestId: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        recipient: { type: string }
+        sender: { type: string, description: Line number. }
+        status: { $ref: '#/components/schemas/MessageStatus' }
+        trafficClass: { $ref: '#/components/schemas/TrafficClass' }
+        parts: { type: integer }
+        encoding: { $ref: '#/components/schemas/Encoding' }
+        accountId: { type: string, format: uuid, nullable: true, description: Provider account of the current or last submit attempt. }
+        triedAccountIds:
+          type: array
+          description: Provider accounts already tried (failover order).
+          items: { type: string, format: uuid }
+        attempts: { type: integer, description: Submit attempts on the current account. }
+        providerBatchRef: { type: string, nullable: true }
+        providerRef: { type: string, nullable: true }
+        errorCode: { type: string, nullable: true }
+        errorMessage: { type: string, nullable: true }
+        priceNet: { type: integer, format: int64 }
+        priceVat: { type: integer, format: int64 }
+        priceLevy: { type: integer, format: int64 }
+        priceGross: { type: integer, format: int64 }
+        cost: { type: integer, format: int64, description: Expected provider cost. }
+        chargeState: { $ref: '#/components/schemas/ChargeState' }
+        sandbox: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        statusAt: { type: string, format: date-time }
+        submittedAt: { type: string, format: date-time, nullable: true }
+        finalAt: { type: string, format: date-time, nullable: true }
+    AdminMessageList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AdminMessage' } }
+        nextCursor: { type: string, nullable: true }
+    MessageEvent:
+      type: object
+      required: [id, fromStatus, toStatus, source, rawCode, detail, at]
+      properties:
+        id: { type: integer, format: int64 }
+        fromStatus:
+          allOf: [{ $ref: '#/components/schemas/MessageStatus' }]
+          nullable: true
+          description: null for the message's first event.
+        toStatus: { $ref: '#/components/schemas/MessageStatus' }
+        source: { type: string, description: 'What caused it, e.g. intake, submit, dlr.poll, dlr.push, dlr.expiry, cancel, admin, sweeper.' }
+        rawCode: { type: string, nullable: true, description: Raw provider code when the provider caused it. }
+        detail: { type: string, nullable: true }
+        at: { type: string, format: date-time }
+    AdminMessageDetail:
+      type: object
+      required: [message, body, events]
+      properties:
+        message: { $ref: '#/components/schemas/AdminMessage' }
+        body: { type: string, nullable: true, description: The text (null for template sends whose text is rendered by the provider). }
+        events:
+          type: array
+          description: Timeline, oldest first.
+          items: { $ref: '#/components/schemas/MessageEvent' }
+    AmbiguousDecision:
+      type: string
+      enum: [failed, resend, sent]
+    AmbiguousResolution:
+      type: object
+      required: [decision]
+      properties:
+        decision: { $ref: '#/components/schemas/AmbiguousDecision' }
+        note: { type: string, maxLength: 1000 }
+
+    AdminMessageRequest:
+      type: object
+      required: [id, tenantId, apiKeyId, source, kind, trafficClass, sender, sandbox, body, templateId, clientRef, flagged, sendAt, canceledAt, recipients, rejected, holdAmount, statusCounts, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        apiKeyId: { type: string, format: uuid, nullable: true }
+        source: { $ref: '#/components/schemas/RequestSource' }
+        kind: { $ref: '#/components/schemas/RequestKind' }
+        trafficClass: { $ref: '#/components/schemas/TrafficClass' }
+        sender: { type: string }
+        sandbox: { type: boolean }
+        body: { type: string, nullable: true, description: Broadcast text (null for p2p and OTP). }
+        templateId: { type: string, format: uuid, nullable: true }
+        clientRef: { type: string, nullable: true }
+        flagged: { type: boolean, description: A `review` content rule matched. }
+        sendAt: { type: string, format: date-time, nullable: true }
+        canceledAt: { type: string, format: date-time, nullable: true }
+        recipients: { type: integer, description: Messages created. }
+        rejected: { type: integer, description: Recipients skipped at intake. }
+        holdAmount: { type: integer, format: int64, description: Gross rial reserved at intake. }
+        statusCounts:
+          type: object
+          description: Number of messages per MessageStatus.
+          additionalProperties: { type: integer }
+        createdAt: { type: string, format: date-time }
+    AdminMessageRequestList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AdminMessageRequest' } }
+        nextCursor: { type: string, nullable: true }
+    CancelResult:
+      type: object
+      required: [requestId, canceled]
+      properties:
+        requestId: { type: string, format: uuid }
+        canceled: { type: integer }
+
+    # ------------------------------------------------------------ inbound
+    AdminInboundMessage:
+      type: object
+      required: [id, accountId, line, tenantId, from, text, keyword, receivedAt, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        accountId: { type: string, format: uuid }
+        line: { type: string }
+        tenantId: { type: string, format: uuid, nullable: true, description: Owner of the line (null for a shared line). }
+        from: { type: string }
+        text: { type: string }
+        keyword: { type: string, nullable: true, description: 'Recognized keyword, e.g. optout.' }
+        receivedAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    AdminInboundMessageList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AdminInboundMessage' } }
+        nextCursor: { type: string, nullable: true }
+
+    # ------------------------------------------------------------ compliance
+    BlacklistEntry:
+      type: object
+      required: [msisdn, reason, source, createdAt]
+      properties:
+        msisdn: { type: string }
+        reason: { type: string, nullable: true }
+        source: { type: string, description: 'e.g. manual, operator.' }
+        createdAt: { type: string, format: date-time }
+    BlacklistCreate:
+      type: object
+      required: [msisdn]
+      properties:
+        msisdn: { type: string }
+        reason: { type: string, maxLength: 500 }
+    BlacklistList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/BlacklistEntry' } }
+        nextCursor: { type: string, nullable: true }
+    Optout:
+      type: object
+      required: [tenantId, msisdn, source, createdAt]
+      properties:
+        tenantId: { type: string, format: uuid }
+        msisdn: { type: string }
+        source: { type: string, description: 'keyword (لغو۱۱ reply) or manual.' }
+        createdAt: { type: string, format: date-time }
+    OptoutCreate:
+      type: object
+      required: [tenantId, msisdn]
+      properties:
+        tenantId: { type: string, format: uuid }
+        msisdn: { type: string }
+    OptoutList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Optout' } }
+        nextCursor: { type: string, nullable: true }
+
+    ContentRuleMatch:
+      type: string
+      enum: [keyword, regex]
+    ContentRuleAction:
+      type: string
+      enum: [block, review]
+    ContentRuleScope:
+      type: string
+      enum: [all, advertising]
+    ContentRule:
+      type: object
+      required: [id, name, pattern, match, action, scope, enabled, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        pattern: { type: string }
+        match: { $ref: '#/components/schemas/ContentRuleMatch' }
+        action: { $ref: '#/components/schemas/ContentRuleAction' }
+        scope: { $ref: '#/components/schemas/ContentRuleScope' }
+        enabled: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ContentRuleCreate:
+      type: object
+      required: [name, pattern, match, action, scope]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        pattern: { type: string, minLength: 1, maxLength: 500 }
+        match: { $ref: '#/components/schemas/ContentRuleMatch' }
+        action: { $ref: '#/components/schemas/ContentRuleAction' }
+        scope: { $ref: '#/components/schemas/ContentRuleScope' }
+        enabled: { type: boolean, default: true }
+    ContentRuleUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        pattern: { type: string, minLength: 1, maxLength: 500 }
+        match: { $ref: '#/components/schemas/ContentRuleMatch' }
+        action: { $ref: '#/components/schemas/ContentRuleAction' }
+        scope: { $ref: '#/components/schemas/ContentRuleScope' }
+        enabled: { type: boolean }
+    ContentRuleList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ContentRule' } }
+        nextCursor: { type: string, nullable: true }
+
+    # ------------------------------------------------------------ routing
+    RoutingRule:
+      type: object
+      required: [id, name, priority, tenantId, trafficClass, operator, lineNumber, accountIds, exclusive, enabled, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        priority: { type: integer, description: Lower is evaluated first. }
+        tenantId: { type: string, format: uuid, nullable: true, description: null = any tenant. }
+        trafficClass:
+          allOf: [{ $ref: '#/components/schemas/TrafficClass' }]
+          nullable: true
+          description: null = any class.
+        operator:
+          allOf: [{ $ref: '#/components/schemas/Operator' }]
+          nullable: true
+          description: Recipient's home operator by prefix (number portability makes it a hint); null = any.
+        lineNumber: { type: string, nullable: true, description: null = any sender line. }
+        accountIds:
+          type: array
+          description: Provider accounts in preference order (only those also on the sender line are used).
+          items: { type: string, format: uuid }
+        exclusive: { type: boolean, description: Use only the listed accounts. }
+        enabled: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    RoutingRuleCreate:
+      type: object
+      required: [name, priority, accountIds]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        priority: { type: integer, minimum: 0, maximum: 10000 }
+        tenantId: { type: string, format: uuid }
+        trafficClass: { $ref: '#/components/schemas/TrafficClass' }
+        operator: { $ref: '#/components/schemas/Operator' }
+        lineNumber: { type: string, maxLength: 32 }
+        accountIds:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { type: string, format: uuid }
+        exclusive: { type: boolean, default: false }
+        enabled: { type: boolean, default: true }
+    RoutingRuleUpdate:
+      type: object
+      description: Absent = unchanged; null clears a condition (matches any).
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        priority: { type: integer, minimum: 0, maximum: 10000 }
+        tenantId: { type: string, format: uuid, nullable: true }
+        trafficClass:
+          allOf: [{ $ref: '#/components/schemas/TrafficClass' }]
+          nullable: true
+        operator:
+          allOf: [{ $ref: '#/components/schemas/Operator' }]
+          nullable: true
+        lineNumber: { type: string, maxLength: 32, nullable: true }
+        accountIds:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { type: string, format: uuid }
+        exclusive: { type: boolean }
+        enabled: { type: boolean }
+    RoutingRuleList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/RoutingRule' } }
+        nextCursor: { type: string, nullable: true }
+
+    CircuitState:
+      type: string
+      enum: [closed, open, half_open]
+    Circuit:
+      type: object
+      required: [accountId, scope, subject, state, openUntil, failures, updatedAt]
+      properties:
+        accountId: { type: string, format: uuid }
+        scope: { $ref: '#/components/schemas/ErrorScope' }
+        subject: { type: string, description: 'Line number, template id or submit kind; empty for scope account.' }
+        state: { $ref: '#/components/schemas/CircuitState' }
+        openUntil: { type: string, format: date-time, nullable: true, description: When an open breaker lets a probe through (half-open). }
+        failures: { type: integer, description: Consecutive failures counted. }
+        updatedAt: { type: string, format: date-time }
+    CircuitList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Circuit' } }
+        nextCursor: { type: string, nullable: true }
+    CircuitReset:
+      type: object
+      required: [accountId, scope, subject]
+      properties:
+        accountId: { type: string, format: uuid }
+        scope: { $ref: '#/components/schemas/ErrorScope' }
+        subject: { type: string, maxLength: 200 }
+
+    # ------------------------------------------------------------ webhooks
+    WebhookEvent:
+      type: string
+      enum: [message.status_changed, inbound.received]
+    WebhookEndpoint:
+      type: object
+      required: [id, tenantId, url, events, description, enabled, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        url: { type: string }
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/WebhookEvent' }
+        description: { type: string, nullable: true }
+        enabled: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    WebhookEndpointWithSecret:
+      type: object
+      required: [endpoint, secret]
+      properties:
+        endpoint: { $ref: '#/components/schemas/WebhookEndpoint' }
+        secret: { type: string, description: '`whsec_…` signing secret; shown once.' }
+    WebhookEndpointCreate:
+      type: object
+      required: [tenantId, url, events]
+      properties:
+        tenantId: { type: string, format: uuid }
+        url: { type: string, maxLength: 2000 }
+        events:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/WebhookEvent' }
+        description: { type: string, maxLength: 500 }
+        enabled: { type: boolean, default: true }
+    WebhookEndpointUpdate:
+      type: object
+      properties:
+        url: { type: string, maxLength: 2000 }
+        events:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/WebhookEvent' }
+        description: { type: string, maxLength: 500 }
+        enabled: { type: boolean }
+    WebhookSecret:
+      type: object
+      required: [secret]
+      properties:
+        secret: { type: string, description: '`whsec_…` signing secret; shown once.' }
+    WebhookEndpointList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/WebhookEndpoint' } }
+        nextCursor: { type: string, nullable: true }
+    WebhookDeliveryStatus:
+      type: string
+      enum: [pending, succeeded, failed]
+    WebhookDelivery:
+      type: object
+      required: [id, endpointId, tenantId, eventId, eventType, status, attempts, lastStatusCode, lastError, nextAttemptAt, payload, createdAt, deliveredAt]
+      properties:
+        id: { type: string, format: uuid }
+        endpointId: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        eventId: { type: string, description: 'The `webhook-id` header; stable across retries and replays.' }
+        eventType: { $ref: '#/components/schemas/WebhookEvent' }
+        status: { $ref: '#/components/schemas/WebhookDeliveryStatus' }
+        attempts: { type: integer }
+        lastStatusCode: { type: integer, nullable: true }
+        lastError: { type: string, nullable: true }
+        nextAttemptAt: { type: string, format: date-time, nullable: true }
+        payload:
+          type: object
+          description: The JSON body that is (or was) sent.
+          additionalProperties: true
+        createdAt: { type: string, format: date-time }
+        deliveredAt: { type: string, format: date-time, nullable: true }
+    WebhookDeliveryList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/WebhookDelivery' } }
+        nextCursor: { type: string, nullable: true }

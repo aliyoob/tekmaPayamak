@@ -1,0 +1,749 @@
+openapi: 3.0.3
+info:
+  title: tekmaPayamak Public API
+  version: 1.0.0
+  description: |
+    Customer-facing API (/v1) of the tekmaPayamak SMS platform. Served by
+    cmd/api on PUBLIC_ADDR. Owner: messaging session. The Go server is
+    generated with oapi-codegen (strict server, `nullable-type: true`) into
+    internal/publicapi/publicgen.
+
+    Conventions
+    - Auth: `Authorization: Bearer <key>` with an `sk_live_…` key (real
+      traffic) or an `sk_test_…` key (sandbox). The key is never accepted in
+      the URL. A key may be restricted to client IPs (403 `ip_not_allowed`)
+      and to scopes (403 `insufficient_scope`): sms:send (sms, p2p, cancel),
+      otp:send, voice:send, messages:read, inbound:read, account:read
+      (balance, lines, templates). A tenant that is not active and
+      KYC-verified gets 403 `tenant_inactive` on sends.
+    - Sandbox (`sk_test_` keys, in every environment): requests are validated
+      exactly like live ones, but no provider is ever called, the wallet is
+      never held or charged (prices are 0), and the traffic does not count
+      against the tenant's limits. Outcomes are simulated (accepted, then
+      DELIVERED) and webhooks fire as for live traffic. `sandbox: true` marks
+      such requests and messages.
+    - Idempotency: send operations accept `Idempotency-Key`. Repeating a key
+      with the same body (same operation, same API key) returns the original
+      response with the header `Idempotency-Replayed: true`; the same key with
+      a different body → 422 `idempotency_key_reused`. Keys never expire.
+    - Rate limits: every response carries `RateLimit-Limit`,
+      `RateLimit-Remaining` and `RateLimit-Reset` (seconds) for the API key.
+      Over the limit → 429 `rate_limited` with `Retry-After` (seconds).
+    - Errors: `application/problem+json` (Problem) with a stable `code`:
+      400 `invalid_json` / `invalid_request`; 401 `unauthorized`; 402
+      `insufficient_funds`; 403 `ip_not_allowed`, `insufficient_scope`,
+      `tenant_inactive`; 404 `not_found`; 409 `not_cancelable`; 413
+      `payload_too_large`; 422 `validation_failed` (with `errors[]`),
+      `invalid_recipients` (no valid recipient left), `content_rejected`,
+      `line_not_allowed`, `no_route`, `no_price`, `template_not_found`,
+      `template_not_approved`, `template_params`, `idempotency_key_reused`;
+      429 `rate_limited`, `daily_limit_exceeded`; 501 `not_implemented`;
+      500 `internal`.
+    - Phone numbers: inputs accept the usual Iranian mobile forms (09…,
+      +989…, 00989…, 989…, Persian digits); outputs are canonical
+      `989XXXXXXXXX`. Invalid, duplicate, blacklisted or opted-out recipients
+      are skipped and listed in `rejected[]`; the request fails only when no
+      recipient is left (422 `invalid_recipients`).
+    - Money: integer rial (`format: int64`).
+    - Time: RFC 3339 strings, UTC.
+    - Lists: `{items, nextCursor}`; paginated lists take `?limit=&cursor=`,
+      `nextCursor` is null on the last page and always null for bounded lists.
+servers:
+  - url: /v1
+security:
+  - bearerAuth: []
+tags:
+  - name: sms
+    description: Sending SMS (broadcast, peer-to-peer, OTP templates).
+  - name: voice
+    description: Voice calls (placeholders until the voice module exists).
+  - name: messages
+    description: Message status, search and cancellation.
+  - name: inbound
+    description: Messages received on the tenant's lines.
+  - name: account
+    description: Balance, lines and templates.
+
+paths:
+  /sms:
+    post:
+      tags: [sms]
+      operationId: sendSms
+      summary: Send one text to one or more recipients
+      description: |
+        `sender` omitted → the tenant's default service line. A line of class
+        `advertising` only sends inside the advertising window (Tehran time);
+        outside it messages are accepted as `deferred` and sent when the
+        window opens. `sendAt` in the future schedules the request
+        (`scheduled`; cancel with DELETE /message-requests/{requestId}).
+        Errors: 402 `insufficient_funds`; 403 `tenant_inactive`; 422
+        `validation_failed`, `invalid_recipients`, `content_rejected`,
+        `line_not_allowed`, `no_route`, `no_price`, `idempotency_key_reused`;
+        429 `daily_limit_exceeded`.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SendSmsRequest' }
+      responses:
+        '202':
+          description: Accepted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SendResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sms/p2p:
+    post:
+      tags: [sms]
+      operationId: sendP2pSms
+      summary: Send a different text to each recipient (peer-to-peer)
+      description: |
+        Same rules and errors as sendSms; each message is validated and
+        priced on its own. A recipient may appear more than once.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SendP2pRequest' }
+      responses:
+        '202':
+          description: Accepted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SendResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /otp:
+    post:
+      tags: [sms]
+      operationId: sendOtp
+      summary: Send an OTP with an approved template
+      description: |
+        The template must belong to the tenant and be approved; `params`
+        must match its placeholder count. `sender` omitted → the tenant's
+        default OTP line. `channel`: `sms` and `auto` send SMS (auto will fall
+        back to a voice OTP once the voice module exists); `voice` → 501
+        `not_implemented` for now. OTP traffic is sent before bulk traffic.
+        Errors as sendSms plus 422 `template_not_found`,
+        `template_not_approved`, `template_params`.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SendOtpRequest' }
+      responses:
+        '202':
+          description: Accepted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SendResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/PaymentRequired' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '501': { $ref: '#/components/responses/NotImplemented' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /voice/tts:
+    post:
+      tags: [voice]
+      operationId: sendVoiceTts
+      summary: Text-to-speech call (placeholder)
+      description: Placeholder until the voice module exists; always 501 `not_implemented`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VoiceTtsRequest' }
+      responses:
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '501': { $ref: '#/components/responses/NotImplemented' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /voice/otp:
+    post:
+      tags: [voice]
+      operationId: sendVoiceOtp
+      summary: Voice OTP call (placeholder)
+      description: Placeholder until the voice module exists; always 501 `not_implemented`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VoiceOtpRequest' }
+      responses:
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '501': { $ref: '#/components/responses/NotImplemented' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /messages:
+    get:
+      tags: [messages]
+      operationId: listMessages
+      summary: Search the tenant's messages, newest first
+      parameters:
+        - { name: requestId, in: query, schema: { type: string, format: uuid } }
+        - { name: recipient, in: query, description: Any accepted phone form., schema: { type: string } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/MessageStatus' } }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Messages.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessageList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /messages/{messageId}:
+    get:
+      tags: [messages]
+      operationId: getMessage
+      summary: One message and its current status
+      parameters:
+        - $ref: '#/components/parameters/MessageId'
+      responses:
+        '200':
+          description: The message.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /message-requests/{requestId}:
+    get:
+      tags: [messages]
+      operationId: getMessageRequest
+      summary: Progress of one send request
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: The request with per-status counts.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessageRequest' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [messages]
+      operationId: cancelMessageRequest
+      summary: Cancel the messages of a request that have not been submitted yet
+      description: |
+        Cancels every message still ACCEPTED, QUEUED or DEFERRED (scheduled,
+        waiting for the advertising window, or queued); their reserved credit
+        is released. Messages already being submitted are not affected.
+        Repeating the call is harmless (`canceled: 0`). 409 `not_cancelable`
+        when no message of the request can be canceled any more and none was
+        canceled before.
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Canceled.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CancelResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /inbound:
+    get:
+      tags: [inbound]
+      operationId: listInbound
+      summary: Messages received on the tenant's lines, newest first
+      parameters:
+        - { name: line, in: query, description: One of the tenant's line numbers., schema: { type: string } }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Inbound messages.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboundList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /balance:
+    get:
+      tags: [account]
+      operationId: getBalance
+      summary: Wallet balance
+      responses:
+        '200':
+          description: Available and reserved credit.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Balance' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /lines:
+    get:
+      tags: [account]
+      operationId: listLines
+      summary: Lines the tenant may send from (bounded list)
+      responses:
+        '200':
+          description: Lines.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LineList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '501': { $ref: '#/components/responses/NotImplemented' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /templates:
+    get:
+      tags: [account]
+      operationId: listTemplates
+      summary: The tenant's templates (bounded list)
+      responses:
+        '200':
+          description: Templates.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TemplateList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '501': { $ref: '#/components/responses/NotImplemented' }
+        default: { $ref: '#/components/responses/Problem' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: 'Authorization: Bearer sk_live_… or sk_test_… (sandbox: no provider call, no charge).'
+
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Client-generated unique key (e.g. a UUID). Repeating it with the same
+        body returns the original response (`Idempotency-Replayed: true`);
+        with a different body → 422 `idempotency_key_reused`.
+      schema: { type: string, minLength: 1, maxLength: 255 }
+    MessageId: { name: messageId, in: path, required: true, schema: { type: string, format: uuid } }
+    RequestId: { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
+    Limit:
+      name: limit
+      in: query
+      description: Page size.
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque `nextCursor` from the previous page.
+      schema: { type: string }
+    From:
+      name: from
+      in: query
+      description: Inclusive lower bound.
+      schema: { type: string, format: date-time }
+    To:
+      name: to
+      in: query
+      description: Exclusive upper bound.
+      schema: { type: string, format: date-time }
+
+  responses:
+    BadRequest:
+      description: '`invalid_json`: the body is not a single JSON value of the schema (`errors[].code` names the reason); `invalid_request`: a path/query/header parameter that does not parse.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: '`unauthorized`: missing, malformed, unknown, revoked or expired API key.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PaymentRequired:
+      description: '`insufficient_funds`: the wallet cannot cover the request.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: '`ip_not_allowed`, `insufficient_scope` or `tenant_inactive`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: '`not_found`: no such resource for this tenant.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Conflicts with the current state; `code` is documented on the operation.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unprocessable:
+      description: '`validation_failed` with `errors[]`, or a domain code documented on the operation.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    TooManyRequests:
+      description: '`rate_limited` or `daily_limit_exceeded`; retry after the given delay.'
+      headers:
+        Retry-After:
+          description: Seconds to wait.
+          schema: { type: integer }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotImplemented:
+      description: '`not_implemented`: the feature is not available yet.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Problem:
+      description: Any other error (including 500 `internal`).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    # ------------------------------------------------------------ common
+    Problem:
+      type: object
+      description: RFC 9457 problem details (platform/httpx.WriteError).
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, description: 'https://docs.tekmapayamak.ir/errors/<code>' }
+        title: { type: string }
+        status: { type: integer }
+        code: { type: string, description: 'Stable machine code, e.g. insufficient_funds.' }
+        detail: { type: string }
+        instance: { type: string }
+        requestId: { type: string }
+        errors:
+          type: array
+          items: { $ref: '#/components/schemas/ProblemFieldError' }
+    ProblemFieldError:
+      type: object
+      required: [field, code, message]
+      properties:
+        field: { type: string, description: 'JSON field path in the request body, e.g. config.port.' }
+        code: { type: string }
+        message: { type: string }
+
+    MessageStatus:
+      type: string
+      description: Message lifecycle status (providers.Status).
+      enum:
+        - ACCEPTED
+        - DEFERRED
+        - QUEUED
+        - SUBMITTING
+        - SUBMITTED
+        - QUEUED_AT_PROVIDER
+        - SENT_TO_OPERATOR
+        - DELIVERED
+        - UNDELIVERED
+        - EXPIRED
+        - UNKNOWN
+        - REJECTED_BLACKLIST
+        - REJECTED_CONTENT
+        - REJECTED_SENDER
+        - REJECTED_INVALID
+        - FAILED_PROVIDER
+        - FAILED
+        - AMBIGUOUS
+        - CANCELED
+    Encoding:
+      type: string
+      enum: [gsm7, ucs2]
+
+    # ------------------------------------------------------------ sending
+    SendSmsRequest:
+      type: object
+      required: [recipients, body]
+      properties:
+        sender: { type: string, description: 'Line number; omitted → the tenant''s default service line.' }
+        recipients:
+          type: array
+          minItems: 1
+          maxItems: 5000
+          items: { type: string }
+        body: { type: string, minLength: 1, maxLength: 2000 }
+        sendAt: { type: string, format: date-time, description: Schedule; omitted or past = now. }
+        clientRef: { type: string, maxLength: 64, description: Free-form reference echoed on the request. }
+    P2pMessage:
+      type: object
+      required: [recipient, body]
+      properties:
+        recipient: { type: string }
+        body: { type: string, minLength: 1, maxLength: 2000 }
+    SendP2pRequest:
+      type: object
+      required: [messages]
+      properties:
+        sender: { type: string }
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items: { $ref: '#/components/schemas/P2pMessage' }
+        sendAt: { type: string, format: date-time }
+        clientRef: { type: string, maxLength: 64 }
+    OtpChannel:
+      type: string
+      enum: [sms, voice, auto]
+    SendOtpRequest:
+      type: object
+      required: [templateId, recipient, params]
+      properties:
+        templateId: { type: string, format: uuid }
+        recipient: { type: string }
+        params:
+          type: array
+          maxItems: 10
+          items: { type: string, maxLength: 100 }
+        sender: { type: string, description: 'Line number; omitted → the tenant''s default OTP line.' }
+        channel:
+          allOf: [{ $ref: '#/components/schemas/OtpChannel' }]
+          default: auto
+        clientRef: { type: string, maxLength: 64 }
+    VoiceTtsRequest:
+      type: object
+      required: [recipients, text]
+      properties:
+        sender: { type: string }
+        recipients:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items: { type: string }
+        text: { type: string, minLength: 1, maxLength: 1000 }
+        sendAt: { type: string, format: date-time }
+    VoiceOtpRequest:
+      type: object
+      required: [recipient]
+      properties:
+        recipient: { type: string }
+        code: { type: string, pattern: '^[0-9]{4,8}$' }
+        sender: { type: string }
+
+    SendStatus:
+      type: string
+      description: queued = sending now; scheduled = sendAt in the future; deferred = waiting for the advertising window.
+      enum: [queued, scheduled, deferred]
+    RejectReason:
+      type: string
+      enum: [invalid_number, duplicate, blacklisted, opted_out]
+    RejectedRecipient:
+      type: object
+      required: [index, recipient, reason]
+      properties:
+        index: { type: integer, description: Zero-based position in the request's recipients/messages. }
+        recipient: { type: string, description: As sent by the client. }
+        reason: { $ref: '#/components/schemas/RejectReason' }
+    SentMessage:
+      type: object
+      required: [id, recipient, status, parts, price]
+      properties:
+        id: { type: string, format: uuid }
+        recipient: { type: string, description: Canonical 989XXXXXXXXX. }
+        status: { $ref: '#/components/schemas/MessageStatus' }
+        parts: { type: integer }
+        price: { type: integer, format: int64, description: Gross rial (0 in sandbox). }
+    SendResult:
+      type: object
+      required: [requestId, sandbox, status, sendAt, accepted, rejected, totalParts, totalPrice, messages]
+      properties:
+        requestId: { type: string, format: uuid }
+        sandbox: { type: boolean }
+        status: { $ref: '#/components/schemas/SendStatus' }
+        sendAt: { type: string, format: date-time, nullable: true, description: When sending starts (null = now). }
+        accepted: { type: integer }
+        rejected:
+          type: array
+          items: { $ref: '#/components/schemas/RejectedRecipient' }
+        totalParts: { type: integer }
+        totalPrice: { type: integer, format: int64, description: Gross rial reserved (0 in sandbox). }
+        messages:
+          type: array
+          items: { $ref: '#/components/schemas/SentMessage' }
+
+    # ------------------------------------------------------------ messages
+    Message:
+      type: object
+      required: [id, requestId, recipient, sender, status, parts, encoding, price, errorCode, sandbox, createdAt, statusAt, submittedAt, finalAt]
+      properties:
+        id: { type: string, format: uuid }
+        requestId: { type: string, format: uuid }
+        recipient: { type: string }
+        sender: { type: string }
+        status: { $ref: '#/components/schemas/MessageStatus' }
+        parts: { type: integer }
+        encoding: { $ref: '#/components/schemas/Encoding' }
+        price: { type: integer, format: int64, description: Gross rial (0 in sandbox). }
+        errorCode: { type: string, nullable: true }
+        sandbox: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        statusAt: { type: string, format: date-time }
+        submittedAt: { type: string, format: date-time, nullable: true }
+        finalAt: { type: string, format: date-time, nullable: true }
+    MessageList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Message' } }
+        nextCursor: { type: string, nullable: true }
+    RequestKind:
+      type: string
+      enum: [sms, p2p, otp]
+    MessageRequest:
+      type: object
+      required: [id, kind, sender, sandbox, clientRef, createdAt, sendAt, canceledAt, recipients, rejected, totalPrice, statusCounts]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/RequestKind' }
+        sender: { type: string }
+        sandbox: { type: boolean }
+        clientRef: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        sendAt: { type: string, format: date-time, nullable: true }
+        canceledAt: { type: string, format: date-time, nullable: true }
+        recipients: { type: integer, description: Messages created. }
+        rejected: { type: integer, description: Recipients skipped at intake. }
+        totalPrice: { type: integer, format: int64 }
+        statusCounts:
+          type: object
+          description: Number of messages per MessageStatus.
+          additionalProperties: { type: integer }
+    CancelResult:
+      type: object
+      required: [requestId, canceled]
+      properties:
+        requestId: { type: string, format: uuid }
+        canceled: { type: integer }
+
+    # ------------------------------------------------------------ inbound
+    InboundMessage:
+      type: object
+      required: [id, line, from, text, receivedAt]
+      properties:
+        id: { type: string, format: uuid }
+        line: { type: string }
+        from: { type: string, description: Canonical 989XXXXXXXXX when parseable. }
+        text: { type: string }
+        receivedAt: { type: string, format: date-time }
+    InboundList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/InboundMessage' } }
+        nextCursor: { type: string, nullable: true }
+
+    # ------------------------------------------------------------ account
+    Currency:
+      type: string
+      enum: [IRR]
+    Balance:
+      type: object
+      required: [available, held, currency]
+      properties:
+        available: { type: integer, format: int64 }
+        held: { type: integer, format: int64, description: Reserved for messages in flight. }
+        currency: { $ref: '#/components/schemas/Currency' }
+    LineType:
+      type: string
+      enum: [sms, voice]
+    LineClass:
+      type: string
+      enum: [advertising, service, otp]
+    Line:
+      type: object
+      required: [number, type, class, shared]
+      properties:
+        number: { type: string }
+        type: { $ref: '#/components/schemas/LineType' }
+        class: { $ref: '#/components/schemas/LineClass' }
+        shared: { type: boolean }
+    LineList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Line' } }
+        nextCursor: { type: string, nullable: true }
+    TemplateKind:
+      type: string
+      enum: [otp, text]
+    TemplateStatus:
+      type: string
+      enum: [pending, approved, rejected]
+    Template:
+      type: object
+      required: [id, kind, body, paramCount, status]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/TemplateKind' }
+        body: { type: string, description: 'Text with positional placeholders {0}, {1}, …' }
+        paramCount: { type: integer }
+        status: { $ref: '#/components/schemas/TemplateStatus' }
+    TemplateList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Template' } }
+        nextCursor: { type: string, nullable: true }

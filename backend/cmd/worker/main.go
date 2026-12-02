@@ -48,6 +48,13 @@ func main() {
 		stop()
 	}()
 
+	if len(os.Args) > 1 && os.Args[1] == "seed-dev" {
+		if err := seedDev(ctx, cfg, log); err != nil {
+			log.Error("seed-dev failed", "err", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(ctx, cfg, log); err != nil {
 		log.Error("worker exited", "err", err)
 		os.Exit(1)
