@@ -13,8 +13,9 @@ import (
 var (
 	// ErrInvalidCode: the code does not match (attempts are counted).
 	ErrInvalidCode = errors.New("notify: invalid code")
-	// ErrChallengeExpired: unknown, expired, consumed or locked challenge,
-	// or one of another purpose.
+	// ErrChallengeExpired: unknown, expired or consumed challenge, or one
+	// of another purpose. A challenge locked by too many wrong codes
+	// answers *RateLimitError until it expires.
 	ErrChallengeExpired = errors.New("notify: challenge expired")
 )
 
@@ -55,7 +56,9 @@ type OTP interface {
 	Start(ctx context.Context, purpose Purpose, msisdn, ip string, send bool) (Challenge, error)
 	// Verify checks code against the challenge. On success the challenge is
 	// consumed and its msisdn returned. A challenge started with send =
-	// false never verifies (ErrInvalidCode).
+	// false never verifies (ErrInvalidCode). After 5 wrong codes the
+	// challenge is locked: *RateLimitError (API 429 too_many_attempts) until
+	// a new code may be requested.
 	Verify(ctx context.Context, challengeID string, purpose Purpose, code string) (msisdn string, err error)
 }
 
