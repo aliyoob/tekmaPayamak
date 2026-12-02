@@ -20,8 +20,6 @@ import (
 	"tekmapayamak/internal/app"
 	"tekmapayamak/internal/dlr"
 	"tekmapayamak/internal/iam"
-	"tekmapayamak/internal/lines"
-	"tekmapayamak/internal/messaging/devcore"
 	"tekmapayamak/internal/platform/config"
 	"tekmapayamak/internal/platform/dbtest"
 	"tekmapayamak/internal/platform/secretbox"
@@ -137,32 +135,19 @@ func TestEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	a := e2eApp(t)
 	svc := a.Messaging()
-	if svc == nil || svc.DevCore == nil {
-		t.Fatal("messaging not wired with devcore in EnvTest")
+	if svc == nil {
+		t.Fatal("messaging not wired")
 	}
-	core := svc.DevCore
-	tn, err := core.Tenants.CreateTenant(ctx, a.DB, devcore.TenantSpec{Name: "e2e"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := core.Ledger.Credit(ctx, a.DB, tn.ID, 1_000_000); err != nil {
-		t.Fatal(err)
-	}
-	liveKey, _, err := core.Tenants.CreateAPIKey(ctx, a.DB, tn.ID, true, devcore.AllScopes(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	testKey, _, _ := core.Tenants.CreateAPIKey(ctx, a.DB, tn.ID, false, devcore.AllScopes(), nil)
-	readOnly, _, _ := core.Tenants.CreateAPIKey(ctx, a.DB, tn.ID, true, []tenant.Scope{tenant.ScopeRead}, nil)
-	acc, err := core.Accounts.CreateAccount(ctx, a.DB, devcore.AccountSpec{Kind: providers.KindFake, Name: "fake",
-		Config: json.RawMessage(`{"kind":"fake","autoDeliver":true}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := core.Lines.CreateLine(ctx, a.DB, lines.Line{Number: "50004000", Type: lines.TypeSMS, Class: lines.ClassService,
-		Status: lines.StatusActive, TenantID: tn.ID, ProviderAccountIDs: []string{acc.ID}}); err != nil {
-		t.Fatal(err)
-	}
+	core := newCoreFixture(t, a)
+	core.tariff(1000, 1000, 40) // 1000 net + 10% VAT + 40 levy = 1140 per part
+	tn := core.activeTenant("e2e", "09120000001")
+	core.topUp(tn.ID, 1_000_000)
+	liveKey := core.apiKey(tn.ID, true)
+	testKey := core.apiKey(tn.ID, false)
+	readOnly := core.apiKey(tn.ID, true, tenant.ScopeRead)
+	acc := core.fakeAccount("fake", `{"kind":"fake","autoDeliver":true}`)
+	core.line("50004000", tn.ID, acc)
+	otp := core.otpTemplate(tn.ID, "کد ورود شما: {0}", map[string]string{acc.ID: "otp-1001"})
 	rec := &hookRecorder{}
 	hookSrv := httptest.NewServer(rec)
 	defer hookSrv.Close()
@@ -197,6 +182,9 @@ func TestEndToEnd(t *testing.T) {
 	}
 	msgID := out["messages"].([]any)[0].(map[string]any)["id"].(string)
 	price := out["totalPrice"].(float64)
+	if price != 2*1140 {
+		t.Fatalf("totalPrice = %v, want 2 × 1140 from the default price list and tax rate", price)
+	}
 
 	// River submits through the fake; DLR polling delivers.
 	waitFor(t, "DELIVERED", 30*time.Second, func() bool {
@@ -228,9 +216,39 @@ func TestEndToEnd(t *testing.T) {
 	if counts := reqv["statusCounts"].(map[string]any); counts["DELIVERED"].(float64) != 2 {
 		t.Fatalf("request progress = %v", reqv)
 	}
-	_, ls := c.do(http.MethodGet, "/v1/lines", nil, nil)
-	if len(ls["items"].([]any)) != 1 {
-		t.Fatalf("lines = %v", ls)
+	checkListing(t, c, "/v1/lines", hasLister[lineLister](a.Lines), func(it map[string]any) bool {
+		return it["number"] == "50004000" && it["shared"] == false
+	})
+	checkListing(t, c, "/v1/templates", hasLister[templateLister](a.Templates), func(it map[string]any) bool {
+		return it["id"] == otp.ID && it["status"] == "approved" && it["paramCount"] == float64(1)
+	})
+
+	// OTP with an approved template: sent with the provider-side template
+	// id registered on the account, delivered, charged like one SMS part.
+	resp, out = c.do(http.MethodPost, "/v1/otp", map[string]any{"templateId": otp.ID, "recipient": "09123333333",
+		"params": []string{"12345"}}, nil)
+	if resp.StatusCode != http.StatusAccepted || out["accepted"].(float64) != 1 || out["totalPrice"].(float64) != 1140 {
+		t.Fatalf("otp send = %d %v", resp.StatusCode, out)
+	}
+	otpID := out["messages"].([]any)[0].(map[string]any)["id"].(string)
+	waitFor(t, "OTP DELIVERED", 30*time.Second, func() bool {
+		_ = svc.DLR.PollOnce(ctx)
+		_, m := c.do(http.MethodGet, "/v1/messages/"+otpID, nil, nil)
+		return m["status"] == "DELIVERED"
+	})
+	fp, _ := a.FakeProviders.Get(acc.ID)
+	var sentOTP bool
+	for _, r := range fp.SubmittedRequests() {
+		if r.TemplateRef == "otp-1001" && len(r.Params) == 1 && r.Params[0] == "12345" {
+			sentOTP = true
+		}
+	}
+	if !sentOTP {
+		t.Fatalf("OTP not submitted with the template's provider ref: %+v", fp.SubmittedRequests())
+	}
+	_, bal = c.do(http.MethodGet, "/v1/balance", nil, nil)
+	if bal["available"].(float64) != 1_000_000-price-1140 || bal["held"].(float64) != 0 {
+		t.Fatalf("balance after OTP = %v", bal)
 	}
 
 	// Sandbox key: simulated in-process, no money.
@@ -321,30 +339,15 @@ func TestEndToEndFailoverAndAmbiguous(t *testing.T) {
 	ctx := context.Background()
 	a := e2eApp(t)
 	svc := a.Messaging()
-	core := svc.DevCore
-	tn, _ := core.Tenants.CreateTenant(ctx, a.DB, devcore.TenantSpec{Name: "e2e"})
-	if err := core.Ledger.Credit(ctx, a.DB, tn.ID, 1_000_000); err != nil {
-		t.Fatal(err)
-	}
-	key, _, _ := core.Tenants.CreateAPIKey(ctx, a.DB, tn.ID, true, devcore.AllScopes(), nil)
-	mk := func(name string) providers.Account {
-		rec, err := core.Accounts.CreateAccount(ctx, a.DB, devcore.AccountSpec{Kind: providers.KindFake, Name: name,
-			Config: json.RawMessage(`{"kind":"fake"}`)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return rec.Account
-	}
-	acc1, acc2, acc3 := mk("blocked"), mk("ok"), mk("timeout")
-	for _, l := range []lines.Line{
-		{Number: "5001", ProviderAccountIDs: []string{acc1.ID, acc2.ID}},
-		{Number: "5003", ProviderAccountIDs: []string{acc3.ID}},
-	} {
-		l.Type, l.Class, l.Status, l.TenantID = lines.TypeSMS, lines.ClassService, lines.StatusActive, tn.ID
-		if _, err := core.Lines.CreateLine(ctx, a.DB, l); err != nil {
-			t.Fatal(err)
-		}
-	}
+	core := newCoreFixture(t, a)
+	core.tariff(1000, 1000, 40) // 1140 per part
+	tn := core.activeTenant("e2e", "09120000002")
+	core.topUp(tn.ID, 1_000_000)
+	key := core.apiKey(tn.ID, true)
+	acc1, acc2, acc3 := core.fakeAccount("blocked", `{"kind":"fake"}`), core.fakeAccount("ok", `{"kind":"fake"}`),
+		core.fakeAccount("timeout", `{"kind":"fake"}`)
+	core.line("5001", tn.ID, acc1, acc2)
+	core.line("5003", tn.ID, acc3)
 	script := func(acc providers.Account, err *providers.Error) {
 		if _, gerr := a.ProviderManager.Get(acc); gerr != nil {
 			t.Fatal(gerr)
@@ -422,5 +425,32 @@ func TestEndToEndFailoverAndAmbiguous(t *testing.T) {
 	items := circuits["items"].([]any)
 	if len(items) != 1 || items[0].(map[string]any)["state"] != "open" || items[0].(map[string]any)["accountId"] != acc1.ID {
 		t.Fatalf("circuits = %v", circuits)
+	}
+}
+
+// hasLister reports whether a core directory implements the optional
+// ListForTenant extension the Public API type-asserts (lineLister,
+// templateLister; requested from core in docs/handoff/messaging.md).
+func hasLister[L any](dir any) bool {
+	_, ok := dir.(L)
+	return ok
+}
+
+// checkListing checks a tenant listing (GET /v1/lines, /v1/templates):
+// exactly one item, matching want, when the core directory implements
+// ListForTenant, and 501 not_implemented until it does.
+func checkListing(t *testing.T, c client, path string, implemented bool, want func(item map[string]any) bool) {
+	t.Helper()
+	resp, body := c.do(http.MethodGet, path, nil, nil)
+	if !implemented {
+		if resp.StatusCode != http.StatusNotImplemented || body["code"] != "not_implemented" {
+			t.Fatalf("%s without ListForTenant = %d %v", path, resp.StatusCode, body)
+		}
+		t.Logf("core directory has no ListForTenant: GET %s answers 501", path)
+		return
+	}
+	items, _ := body["items"].([]any)
+	if resp.StatusCode != http.StatusOK || len(items) != 1 || !want(items[0].(map[string]any)) {
+		t.Fatalf("%s = %d %v", path, resp.StatusCode, body)
 	}
 }
