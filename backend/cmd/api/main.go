@@ -1,4 +1,5 @@
-// Command api serves the Admin API and the Public API.
+// Command api serves the Admin API, the Public API and (when PORTAL_ADDR is
+// set) the customer portal API.
 //
 // Usage:
 //
@@ -33,6 +34,7 @@ import (
 	"tekmapayamak/internal/platform/migrate"
 	"tekmapayamak/internal/platform/secretbox"
 	"tekmapayamak/internal/platform/serve"
+	"tekmapayamak/internal/portalapi"
 	"tekmapayamak/internal/publicapi"
 )
 
@@ -120,5 +122,12 @@ func serveAPIs(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	g.Go(func() error {
 		return serve.HTTP(gctx, log, "public", cfg.PublicAddr, publicapi.NewRouter(a), cfg.ShutdownTimeout)
 	})
+	if cfg.PortalAddr != "" {
+		g.Go(func() error {
+			return serve.HTTP(gctx, log, "portal", cfg.PortalAddr, portalapi.NewRouter(a), cfg.ShutdownTimeout)
+		})
+	} else {
+		log.Info("PORTAL_ADDR is not set: the customer portal API is not served")
+	}
 	return g.Wait()
 }

@@ -1,0 +1,3757 @@
+openapi: 3.0.3
+info:
+  title: tekmaPayamak Customer Portal API
+  version: 0.1.0
+  description: |
+    API of the customer self-service panel (`portal/`, Next.js). Served by cmd/api
+    on PORTAL_ADDR under /portal/v1 (internal/portalapi). The portal generates its
+    client and MSW mocks from this file with orval; the server is generated with
+    oapi-codegen (strict server, `nullable-type: true`). Plan:
+    docs/customer-panel-plan.md §7.
+
+    Conventions (same as the Admin API, backend/api/admin/README.md)
+    - Auth: HttpOnly cookie `tekma_portal_session` (SameSite=Strict, Path
+      /portal/v1), separate from the admin session. Every non-GET request made
+      with a session sends `X-CSRF-Token` = `Me.csrfToken`. Pre-session
+      operations (`security: []`) are exempt.
+    - Account: a user may belong to several customer accounts (tenants); the
+      session has one active account (`Me.account`, switch with
+      /auth/switch-account). Every operation outside /auth/* acts on the active
+      account only: ids of another account answer 404 `not_found`.
+    - Authorization: operations outside /auth/* carry `x-permission`, the one
+      Permission the caller's role in the active account must hold (403
+      `forbidden`). `x-permission: session` = any member. A session without an
+      active account (no membership left) gets 403 `no_account` there.
+    - Errors: `application/problem+json` Problem with a stable `code` (400
+      `invalid_json` / `invalid_request`, 401 `unauthorized`, 403, 404, 409, 413,
+      422 `validation_failed` with `errors[]` or a documented domain code, 429
+      with Retry-After).
+    - PATCH: absent = unchanged, `null` = clear (only `nullable` fields), value =
+      set.
+    - Money: integer rial (`int64`); the UI shows toman. Time: RFC 3339 UTC; the
+      UI shows Jalali (Asia/Tehran). Jalali dates in requests are
+      `YYYY/MM/DD` strings with Latin digits. Phone numbers in responses are
+      canonical `989XXXXXXXXX`; inputs accept 09…, +989…, 989… and Persian digits.
+    - Lists: `{items, nextCursor}`; paginated lists take `limit` and `cursor`.
+    - Idempotency: sendSms, createPayment and createTopup require
+      `Idempotency-Key`; a repeat within 24h returns the original result.
+    - Dev only: in TEKMA_ENV dev/test the fake payment gateway page is served at
+      /portal/v1/_fake/gateway/{token} and /portal/v1/_dev/outbox lists the system
+      SMS a dev process would have sent (OTP codes). Neither exists elsewhere and
+      neither is part of this contract.
+servers:
+  - url: /portal/v1
+security:
+  - session: []
+tags:
+  - name: auth
+  - name: account
+  - name: team
+  - name: kyc
+  - name: wallet
+  - name: messaging
+  - name: contacts
+  - name: lines
+  - name: developers
+  - name: support
+  - name: notifications
+  - name: dashboard
+
+paths:
+  # ================================================================== auth
+  /auth/otp:
+    post:
+      tags: [auth]
+      operationId: startOtp
+      security: []
+      summary: Send a one-time code to a mobile
+      description: |
+        Starts a signup, OTP login or password reset. Answers 202 with a
+        challenge whether or not an account exists for login/reset (no
+        enumeration: for an unknown mobile no SMS is sent). Limits: 5 codes per
+        mobile per hour, 20 per IP per hour, one resend per `resendInSeconds`
+        → 429 `rate_limited`. Mobile must be an Iranian mobile → 422
+        `invalid_mobile`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OtpStartRequest' }
+      responses:
+        '202':
+          description: Code sent (or silently not sent, see above).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OtpChallenge' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/signup:
+    post:
+      tags: [auth]
+      operationId: signup
+      security: []
+      summary: Create the user and its customer account with a signup code
+      description: |
+        Verifies the signup code (401 `invalid_code`, 401 `challenge_expired`,
+        429 after 5 wrong codes), creates the user, a customer account in
+        `pending_kyc` with KYC level 0 and the user as its owner, and starts a
+        session. 409 `mobile_registered` when the mobile already has a user
+        (log in instead). Weak password → 422 `weak_password`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SignupRequest' }
+      responses:
+        '201':
+          description: Signed up and logged in.
+          headers:
+            Set-Cookie: { description: The session cookie., schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      security: []
+      summary: Log in with mobile and password
+      description: |
+        401 `invalid_credentials` without revealing whether the user exists.
+        After 5 failures the user is locked for 15 minutes (429
+        `too_many_attempts`). With two-step verification on, answers `next =
+        totp` and a challenge for /auth/login/totp.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Logged in or a second factor is needed.
+          headers:
+            Set-Cookie: { description: The session cookie when `next = done`., schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/login/otp:
+    post:
+      tags: [auth]
+      operationId: loginWithOtp
+      security: []
+      summary: Log in with a login code from /auth/otp
+      description: |
+        401 `invalid_code` / `challenge_expired`; unknown mobile behaves like a
+        wrong code. Two-step verification still applies (`next = totp`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginOtpRequest' }
+      responses:
+        '200':
+          description: Logged in or a second factor is needed.
+          headers:
+            Set-Cookie: { description: The session cookie when `next = done`., schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/login/totp:
+    post:
+      tags: [auth]
+      operationId: loginWithTotp
+      security: []
+      summary: Complete a login with the authenticator code
+      description: 401 `invalid_code` / `challenge_expired`; 429 after 5 wrong codes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TotpLoginRequest' }
+      responses:
+        '200':
+          description: Logged in.
+          headers:
+            Set-Cookie: { description: The session cookie., schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/password/reset:
+    post:
+      tags: [auth]
+      operationId: resetPassword
+      security: []
+      summary: Set a new password with a reset code
+      description: |
+        401 `invalid_code` / `challenge_expired`; 422 `weak_password`. Revokes
+        every session of the user; does not log in.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasswordResetRequest' }
+      responses:
+        '204': { description: Password changed. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/email/verify:
+    post:
+      tags: [auth]
+      operationId: verifyEmail
+      security: []
+      summary: Confirm an email address with the token from the verification link
+      description: 410 `token_expired` for an expired or used token, 404 for an unknown one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmailVerifyRequest' }
+      responses:
+        '204': { description: Email verified. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '410': { $ref: '#/components/responses/Gone' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: End the current session
+      responses:
+        '204': { description: Logged out; the cookie is cleared. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/me:
+    get:
+      tags: [auth]
+      operationId: getMe
+      summary: The current user, active account, role, permissions and CSRF token
+      responses:
+        '200':
+          description: The session.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/profile:
+    patch:
+      tags: [auth]
+      operationId: updateProfile
+      summary: Change the user's name or email
+      description: A new email is unverified until its link is opened; `null` removes it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfileUpdate' }
+      responses:
+        '200':
+          description: Updated session view.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/email/resend:
+    post:
+      tags: [auth]
+      operationId: resendEmailVerification
+      summary: Send the email verification link again
+      description: 409 `no_email` / `email_verified`; 429 `rate_limited` (once per minute).
+      responses:
+        '204': { description: Sent. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/password:
+    post:
+      tags: [auth]
+      operationId: changePassword
+      summary: Change the password
+      description: |
+        401 `invalid_credentials` for a wrong current password, 422
+        `weak_password`. Revokes the user's other sessions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangePasswordRequest' }
+      responses:
+        '204': { description: Changed. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/switch-account:
+    post:
+      tags: [auth]
+      operationId: switchAccount
+      summary: Make another account of the user the active one
+      description: 404 when the user is not a member of the account.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SwitchAccountRequest' }
+      responses:
+        '200':
+          description: The session with the new active account.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/sessions:
+    get:
+      tags: [auth]
+      operationId: listSessions
+      summary: The user's active sessions (devices)
+      responses:
+        '200':
+          description: Newest first; bounded list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/sessions/{sessionId}:
+    parameters: [{ $ref: '#/components/parameters/SessionId' }]
+    delete:
+      tags: [auth]
+      operationId: revokeSession
+      summary: End one of the user's sessions
+      description: Revoking the current session logs out (the cookie is cleared).
+      responses:
+        '204': { description: Revoked. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/totp/setup:
+    post:
+      tags: [auth]
+      operationId: setupTotp
+      summary: Start turning on two-step verification
+      description: |
+        Returns a new secret to scan; it becomes active after
+        /auth/totp/confirm. 409 `totp_enabled` when it is already on.
+      responses:
+        '200':
+          description: The pending secret.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TotpSetup' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/totp/confirm:
+    post:
+      tags: [auth]
+      operationId: confirmTotp
+      summary: Turn on two-step verification with the first code
+      description: 422 `invalid_code`; 409 `no_pending_totp` without a prior setup.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TotpCodeRequest' }
+      responses:
+        '204': { description: Two-step verification is on. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/totp/disable:
+    post:
+      tags: [auth]
+      operationId: disableTotp
+      summary: Turn off two-step verification
+      description: Needs the current password (401 `invalid_credentials`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TotpDisableRequest' }
+      responses:
+        '204': { description: Two-step verification is off. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/invitations/{invitationId}/accept:
+    parameters: [{ $ref: '#/components/parameters/InvitationId' }]
+    post:
+      tags: [auth]
+      operationId: acceptInvitation
+      summary: Join the account of an invitation sent to the user's mobile
+      description: |
+        The invitation must be pending and addressed to the user's mobile (404
+        otherwise; 410 `invitation_expired`). The account becomes active.
+      responses:
+        '200':
+          description: Joined; the session view with the new account active.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '410': { $ref: '#/components/responses/Gone' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /auth/invitations/{invitationId}/decline:
+    parameters: [{ $ref: '#/components/parameters/InvitationId' }]
+    post:
+      tags: [auth]
+      operationId: declineInvitation
+      summary: Decline an invitation sent to the user's mobile
+      responses:
+        '204': { description: Declined. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ================================================================ account
+  /account:
+    get:
+      tags: [account]
+      operationId: getAccount
+      x-permission: session
+      summary: The active customer account
+      responses:
+        '200':
+          description: The account.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [account]
+      operationId: updateAccount
+      x-permission: account.manage
+      summary: Rename the account
+      description: The legal name comes from KYC and cannot be changed here.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountUpdate' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /account/activity:
+    get:
+      tags: [account]
+      operationId: listActivity
+      x-permission: activity.read
+      summary: Who did what in this account
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActivityPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # =================================================================== team
+  /members:
+    get:
+      tags: [team]
+      operationId: listMembers
+      x-permission: session
+      summary: Members of the account
+      responses:
+        '200':
+          description: Bounded list, owner first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MemberList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /members/{userId}:
+    parameters: [{ $ref: '#/components/parameters/UserId' }]
+    patch:
+      tags: [team]
+      operationId: updateMember
+      x-permission: team.manage
+      summary: Change a member's role
+      description: |
+        The owner's role cannot change and nobody becomes owner here (409
+        `owner_immutable`); members cannot change their own role (409
+        `self_change`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MemberUpdate' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Member' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [team]
+      operationId: removeMember
+      x-permission: team.manage
+      summary: Remove a member
+      description: The owner cannot be removed (409 `owner_immutable`). Ends the member's sessions in this account.
+      responses:
+        '204': { description: Removed. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /invitations:
+    get:
+      tags: [team]
+      operationId: listInvitations
+      x-permission: team.manage
+      summary: Pending invitations of the account
+      responses:
+        '200':
+          description: Bounded list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvitationList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [team]
+      operationId: createInvitation
+      x-permission: team.manage
+      summary: Invite a mobile to the account
+      description: |
+        The invitee sees it after logging in (or signing up) with that mobile
+        and gets an SMS. 409 `already_member` / `already_invited`. Valid 7 days.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InvitationCreate' }
+      responses:
+        '201':
+          description: Invited.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Invitation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /invitations/{invitationId}:
+    parameters: [{ $ref: '#/components/parameters/InvitationId' }]
+    delete:
+      tags: [team]
+      operationId: revokeInvitation
+      x-permission: team.manage
+      summary: Revoke a pending invitation
+      responses:
+        '204': { description: Revoked. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ==================================================================== kyc
+  /kyc:
+    get:
+      tags: [kyc]
+      operationId: getKyc
+      x-permission: session
+      summary: KYC level, status, steps and what comes next
+      responses:
+        '200':
+          description: The account's KYC state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycState' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /kyc/postal-lookup:
+    post:
+      tags: [kyc]
+      operationId: lookupPostalCode
+      x-permission: kyc.manage
+      summary: Address of a postal code (for the user to confirm)
+      description: 422 `postal_invalid` for an unknown code; 429 `rate_limited` (20 per hour per account).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PostalLookupRequest' }
+      responses:
+        '200':
+          description: The address.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Address' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /kyc/person:
+    post:
+      tags: [kyc]
+      operationId: submitKycPerson
+      x-permission: kyc.manage
+      summary: Start level-1 verification of the account holder (or company representative)
+      description: |
+        Records the consent, then checks the civil registry (name, alive, 18+),
+        Shahkar (the owner's mobile belongs to this national code) and the
+        postal code in the background: status becomes `checking`, then
+        `verified` (level 1), `pending` (manual review, e.g. Shahkar mismatch)
+        or `rejected` with a reason code. Poll GET /kyc. 422
+        `invalid_national_code` (checksum), `invalid_birth_date`,
+        `consent_required`; 409 `kyc_in_progress` while checking, 409
+        `kyc_already_verified` at level >= 1; 429 `kyc_attempts_exceeded` (3
+        per day per account and per national code).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KycPersonRequest' }
+      responses:
+        '202':
+          description: Checks started.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycState' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /kyc/company:
+    post:
+      tags: [kyc]
+      operationId: submitKycCompany
+      x-permission: kyc.manage
+      summary: Register the company of a company account
+      description: |
+        Checks the national ID in the legal entities registry (name, status,
+        signatories) in the background. A dissolved or inactive company is
+        rejected (`company_inactive`). If the representative's verified
+        national code is not a signatory, the official gazette and an
+        introduction letter are required (step `documents`). 409
+        `not_company_account` for an individual account; 422
+        `invalid_company_id`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KycCompanyRequest' }
+      responses:
+        '202':
+          description: Checks started.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycState' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /kyc/liveness/sessions:
+    post:
+      tags: [kyc]
+      operationId: startLiveness
+      x-permission: kyc.manage
+      summary: Start a liveness check for level 2
+      description: 409 `level1_required` before level 1.
+      responses:
+        '201':
+          description: A session with the phrase to read.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LivenessSession' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /kyc/liveness/sessions/{livenessId}:
+    parameters: [{ $ref: '#/components/parameters/LivenessId' }]
+    post:
+      tags: [kyc]
+      operationId: completeLiveness
+      x-permission: kyc.manage
+      summary: Upload the selfie video or photo of a liveness session
+      description: |
+        The provider compares it with the civil registry photo. A failed
+        check leaves the manual path (documents + review). 410
+        `liveness_expired`.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/LivenessUpload' }
+      responses:
+        '200':
+          description: The result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LivenessSession' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '410': { $ref: '#/components/responses/Gone' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /kyc/documents:
+    get:
+      tags: [kyc]
+      operationId: listKycDocuments
+      x-permission: kyc.manage
+      summary: Uploaded KYC documents
+      responses:
+        '200':
+          description: Bounded list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycDocumentList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [kyc]
+      operationId: uploadKycDocument
+      x-permission: kyc.manage
+      summary: Upload a KYC document (JPEG, PNG or PDF, at most 10 MB)
+      description: 422 `unsupported_file`; 409 `kyc_already_verified` at level 2.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/KycDocumentUpload' }
+      responses:
+        '201':
+          description: Stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycDocument' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /kyc/documents/{documentId}:
+    parameters: [{ $ref: '#/components/parameters/DocumentId' }]
+    delete:
+      tags: [kyc]
+      operationId: deleteKycDocument
+      x-permission: kyc.manage
+      summary: Remove a document that is not accepted yet
+      description: 409 `document_locked` once accepted or while under review.
+      responses:
+        '204': { description: Removed. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /kyc/commitment:
+    get:
+      tags: [kyc]
+      operationId: getCommitment
+      x-permission: session
+      summary: The current commitment letter text and whether it was accepted
+      responses:
+        '200':
+          description: The letter.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Commitment' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [kyc]
+      operationId: acceptCommitment
+      x-permission: kyc.manage
+      summary: Sign the commitment letter with a code sent to the owner's mobile
+      description: |
+        Call with no body first: the code is sent and a challenge returned
+        (202). Then call with `challengeId` and `code` (200). 401
+        `invalid_code` / `challenge_expired`; 409 `level1_required`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CommitmentAcceptRequest' }
+      responses:
+        '200':
+          description: Signed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycState' }
+        '202':
+          description: Code sent.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OtpChallenge' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /kyc/submit:
+    post:
+      tags: [kyc]
+      operationId: submitKycReview
+      x-permission: kyc.manage
+      summary: Send the case to manual review
+      description: |
+        Used for level 2 without a passed liveness check (documents + selfie),
+        for company cases needing documents, and after a Shahkar mismatch.
+        409 `kyc_incomplete` with the missing steps in `detail` (e.g. no
+        documents, commitment not signed); 409 `kyc_in_review`.
+      responses:
+        '200':
+          description: In review (`pending`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycState' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ================================================================= wallet
+  /wallet:
+    get:
+      tags: [wallet]
+      operationId: getWallet
+      x-permission: wallet.read
+      summary: Balance, reserved amount and top-up limits
+      responses:
+        '200':
+          description: The wallet.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Wallet' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /wallet/ledger:
+    get:
+      tags: [wallet]
+      operationId: listLedger
+      x-permission: wallet.read
+      summary: Wallet entries (top-ups, holds, charges, refunds)
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LedgerPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /price-list:
+    get:
+      tags: [wallet]
+      operationId: getPriceList
+      x-permission: session
+      summary: The account's prices with VAT and levy
+      responses:
+        '200':
+          description: Current prices.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PriceList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /payments:
+    get:
+      tags: [wallet]
+      operationId: listPayments
+      x-permission: wallet.read
+      summary: Online payments
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [wallet]
+      operationId: createPayment
+      x-permission: wallet.pay
+      summary: Start an online top-up; redirect the browser to `redirectUrl`
+      description: |
+        Needs KYC level 1 (409 `kyc_required`). 422 `amount_out_of_range`
+        (Wallet.topupMin..topupMax); 422 `daily_topup_limit` for new accounts
+        (plan §10); 502 `gateway_error` when the gateway refuses to start.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentCreate' }
+      responses:
+        '201':
+          description: Created; go to `redirectUrl`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '502': { $ref: '#/components/responses/BadGateway' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /payments/{paymentId}:
+    parameters: [{ $ref: '#/components/parameters/PaymentId' }]
+    get:
+      tags: [wallet]
+      operationId: getPayment
+      x-permission: wallet.read
+      summary: One payment
+      responses:
+        '200':
+          description: The payment.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /payments/{paymentId}/verify:
+    parameters: [{ $ref: '#/components/parameters/PaymentId' }]
+    post:
+      tags: [wallet]
+      operationId: verifyPayment
+      x-permission: wallet.read
+      summary: Confirm a payment with the gateway after the browser returns
+      description: |
+        The portal's return page calls this; the server verifies with the
+        gateway (never trusting the return parameters) and credits the wallet
+        exactly once. Repeating it returns the final state. A payment the
+        gateway has not settled yet stays `pending` (the reconciliation job
+        retries).
+      responses:
+        '200':
+          description: The payment after verification.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '502': { $ref: '#/components/responses/BadGateway' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /topups:
+    get:
+      tags: [wallet]
+      operationId: listTopups
+      x-permission: wallet.read
+      summary: Bank transfer top-ups submitted with a receipt
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TopupPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [wallet]
+      operationId: createTopup
+      x-permission: wallet.pay
+      summary: Report a bank transfer with its receipt for review
+      description: |
+        Upload the receipt first (/topups/receipts). Two admins review it
+        (four-eyes). 409 `duplicate_reference`; 422 `validation_failed`.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TopupCreate' }
+      responses:
+        '201':
+          description: Submitted (`pending`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Topup' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /topups/receipts:
+    post:
+      tags: [wallet]
+      operationId: uploadTopupReceipt
+      x-permission: wallet.pay
+      summary: Upload a transfer receipt (JPEG, PNG or PDF, at most 10 MB)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/FileUpload' }
+      responses:
+        '201':
+          description: Stored; attach it with createTopup within 24h.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StoredFile' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /invoices:
+    get:
+      tags: [wallet]
+      operationId: listInvoices
+      x-permission: wallet.read
+      summary: Invoices of paid top-ups
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoicePage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /invoices/{invoiceId}:
+    parameters: [{ $ref: '#/components/parameters/InvoiceId' }]
+    get:
+      tags: [wallet]
+      operationId: getInvoice
+      x-permission: wallet.read
+      summary: One invoice with seller and buyer details (printable)
+      responses:
+        '200':
+          description: The invoice.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Invoice' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ============================================================== messaging
+  /sms/quote:
+    post:
+      tags: [messaging]
+      operationId: quoteSms
+      x-permission: messages.send
+      summary: Preview recipients, parts and cost of a send without sending
+      description: |
+        Same input as sendSms. Never reserves money. Reports invalid and
+        duplicate recipients, parts and encoding, the cost split (net, VAT,
+        levy), whether the balance suffices, and warnings (advertising window,
+        missing opt-out text, links).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SmsSendRequest' }
+      responses:
+        '200':
+          description: The preview.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SmsQuote' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sms/send:
+    post:
+      tags: [messaging]
+      operationId: sendSms
+      x-permission: messages.send
+      summary: Send (or schedule) an SMS to numbers, contact groups or per-recipient bodies
+      description: |
+        Goes through the same intake as the Public API (source `panel`):
+        validation, opt-out and blacklist, content rules, sending window,
+        wallet hold. More than 5000 recipients are split into several
+        requests (`requestIds`). `sandbox: true` simulates the send without
+        money or providers (always allowed); a real send needs KYC level 1
+        and an active account (409 `kyc_required` / `tenant_inactive`). Codes
+        as the Public API: 422 `invalid_recipients`, `line_not_allowed`,
+        `content_rejected`, `insufficient_funds`, `daily_limit_exceeded`,
+        `kyc_level_required` (advertising lines need level 2).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SmsSendRequest' }
+      responses:
+        '201':
+          description: Accepted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SmsSendResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /sms/otp-test:
+    post:
+      tags: [messaging]
+      operationId: sendOtpTest
+      x-permission: templates.manage
+      summary: Send an approved OTP template to the caller's own mobile
+      description: |
+        `sandbox: true` simulates it (any KYC level). 422
+        `template_not_approved` / `template_params`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OtpTestRequest' }
+      responses:
+        '201':
+          description: Accepted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SmsSendResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /messages:
+    get:
+      tags: [messaging]
+      operationId: listMessages
+      x-permission: messages.read
+      summary: Search messages
+      parameters:
+        - { name: recipient, in: query, schema: { type: string, maxLength: 20 } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/MessageStatus' } }
+        - { name: requestId, in: query, schema: { type: string, format: uuid } }
+        - { name: sandbox, in: query, description: 'true = only simulated, false = only real; absent = both.', schema: { type: boolean } }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessagePage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /messages/export:
+    get:
+      tags: [messaging]
+      operationId: exportMessages
+      x-permission: messages.read
+      summary: Download matching messages as CSV (UTF-8 with BOM, opens in Excel)
+      description: At most 50,000 rows (newest first); narrow the range for more.
+      parameters:
+        - { name: recipient, in: query, schema: { type: string, maxLength: 20 } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/MessageStatus' } }
+        - { name: requestId, in: query, schema: { type: string, format: uuid } }
+        - { name: sandbox, in: query, schema: { type: boolean } }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200':
+          description: The CSV file.
+          content:
+            text/csv:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /messages/{messageId}:
+    parameters: [{ $ref: '#/components/parameters/MessageId' }]
+    get:
+      tags: [messaging]
+      operationId: getMessage
+      x-permission: messages.read
+      summary: One message with its status timeline
+      responses:
+        '200':
+          description: The message.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessageDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /message-requests:
+    get:
+      tags: [messaging]
+      operationId: listMessageRequests
+      x-permission: messages.read
+      summary: Send requests with per-status counts
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessageRequestPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /message-requests/{requestId}:
+    parameters: [{ $ref: '#/components/parameters/RequestId' }]
+    get:
+      tags: [messaging]
+      operationId: getMessageRequest
+      x-permission: messages.read
+      summary: One send request
+      responses:
+        '200':
+          description: The request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessageRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /message-requests/{requestId}/cancel:
+    parameters: [{ $ref: '#/components/parameters/RequestId' }]
+    post:
+      tags: [messaging]
+      operationId: cancelMessageRequest
+      x-permission: messages.send
+      summary: Cancel the messages of a request that have not been sent yet
+      description: 409 `not_cancelable` when nothing is left to cancel.
+      responses:
+        '200':
+          description: The request after cancelling.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MessageRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /inbound:
+    get:
+      tags: [messaging]
+      operationId: listInbound
+      x-permission: messages.read
+      summary: Messages received on the account's lines
+      parameters:
+        - { name: line, in: query, schema: { type: string, maxLength: 20 } }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InboundPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /templates:
+    get:
+      tags: [messaging]
+      operationId: listTemplates
+      x-permission: messages.read
+      summary: The account's templates
+      responses:
+        '200':
+          description: Bounded list, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TemplateList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [messaging]
+      operationId: createTemplate
+      x-permission: templates.manage
+      summary: Request a new template (reviewed by an admin)
+      description: Parameters are written `{1}`, `{2}`, … in order. 422 `validation_failed`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TemplateCreate' }
+      responses:
+        '201':
+          description: Submitted (`pending`).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Template' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /templates/{templateId}:
+    parameters: [{ $ref: '#/components/parameters/TemplateId' }]
+    get:
+      tags: [messaging]
+      operationId: getTemplate
+      x-permission: messages.read
+      summary: One template
+      responses:
+        '200':
+          description: The template.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Template' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ================================================================== lines
+  /lines:
+    get:
+      tags: [lines]
+      operationId: listLines
+      x-permission: session
+      summary: Lines the account may send from (own and shared)
+      responses:
+        '200':
+          description: Bounded list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LineList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /line-requests:
+    get:
+      tags: [lines]
+      operationId: listLineRequests
+      x-permission: session
+      summary: Dedicated line and service conversion requests
+      responses:
+        '200':
+          description: Bounded list, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LineRequestList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [lines]
+      operationId: createLineRequest
+      x-permission: lines.request
+      summary: Request a dedicated line or a service-class conversion
+      description: |
+        Needs KYC level 2 (409 `kyc_level_required`); a `1000`/`3000` line
+        needs a company account (422 `company_required`). 409
+        `request_open` while another request of the same kind is open.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LineRequestCreate' }
+      responses:
+        '201':
+          description: Submitted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LineRequest' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /line-requests/{lineRequestId}/cancel:
+    parameters: [{ $ref: '#/components/parameters/LineRequestId' }]
+    post:
+      tags: [lines]
+      operationId: cancelLineRequest
+      x-permission: lines.request
+      summary: Withdraw an open request
+      description: 409 `request_closed`.
+      responses:
+        '200':
+          description: Canceled.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LineRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # =============================================================== contacts
+  /contacts:
+    get:
+      tags: [contacts]
+      operationId: listContacts
+      x-permission: contacts.read
+      summary: Search the phone book
+      parameters:
+        - { name: q, in: query, description: Name or mobile fragment., schema: { type: string, maxLength: 100 } }
+        - { name: groupId, in: query, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [contacts]
+      operationId: createContact
+      x-permission: contacts.manage
+      summary: Add a contact
+      description: 409 `contact_exists` for a mobile already in the book; 422 `invalid_mobile`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactCreate' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contact' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /contacts/delete:
+    post:
+      tags: [contacts]
+      operationId: deleteContacts
+      x-permission: contacts.manage
+      summary: Delete several contacts at once
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IdList' }
+      responses:
+        '200':
+          description: How many were deleted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CountResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /contacts/import:
+    post:
+      tags: [contacts]
+      operationId: importContacts
+      x-permission: contacts.manage
+      summary: Import contacts from a CSV or Excel (.xlsx) file
+      description: |
+        First row = headers. A column named mobile/موبایل/شماره is required;
+        name/نام is optional; columns whose header matches a custom field key
+        or label fill that field. Existing mobiles are updated (name/fields)
+        and duplicates within the file counted once. At most 20,000 rows and
+        10 MB. 422 `no_mobile_column` / `unsupported_file`.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/ContactImportUpload' }
+      responses:
+        '200':
+          description: The import report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactImportResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /contacts/export:
+    get:
+      tags: [contacts]
+      operationId: exportContacts
+      x-permission: contacts.read
+      summary: Download the phone book (or one group) as CSV
+      parameters:
+        - { name: groupId, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: The CSV file.
+          content:
+            text/csv:
+              schema: { type: string, format: binary }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /contacts/{contactId}:
+    parameters: [{ $ref: '#/components/parameters/ContactId' }]
+    get:
+      tags: [contacts]
+      operationId: getContact
+      x-permission: contacts.read
+      summary: One contact
+      responses:
+        '200':
+          description: The contact.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contact' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [contacts]
+      operationId: updateContact
+      x-permission: contacts.manage
+      summary: Change a contact
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactUpdate' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Contact' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [contacts]
+      operationId: deleteContact
+      x-permission: contacts.manage
+      summary: Delete a contact
+      responses:
+        '204': { description: Deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /contact-groups:
+    get:
+      tags: [contacts]
+      operationId: listContactGroups
+      x-permission: contacts.read
+      summary: Contact groups with their sizes
+      responses:
+        '200':
+          description: Bounded list, by name.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactGroupList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [contacts]
+      operationId: createContactGroup
+      x-permission: contacts.manage
+      summary: Create a group
+      description: 409 `group_exists` for a duplicate name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactGroupInput' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactGroup' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /contact-groups/{groupId}:
+    parameters: [{ $ref: '#/components/parameters/GroupId' }]
+    patch:
+      tags: [contacts]
+      operationId: renameContactGroup
+      x-permission: contacts.manage
+      summary: Rename a group
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactGroupInput' }
+      responses:
+        '200':
+          description: Renamed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactGroup' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [contacts]
+      operationId: deleteContactGroup
+      x-permission: contacts.manage
+      summary: Delete a group (its contacts stay in the book)
+      responses:
+        '204': { description: Deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /contact-fields:
+    get:
+      tags: [contacts]
+      operationId: listContactFields
+      x-permission: contacts.read
+      summary: Custom contact fields (usable as `{key}` in message bodies)
+      responses:
+        '200':
+          description: Bounded list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactFieldList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [contacts]
+      operationId: replaceContactFields
+      x-permission: contacts.manage
+      summary: Replace the custom field definitions (at most 20)
+      description: Removing a field removes its values from every contact.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ContactFieldList' }
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactFieldList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ============================================================= developers
+  /api-keys:
+    get:
+      tags: [developers]
+      operationId: listApiKeys
+      x-permission: developers.manage
+      summary: Public API keys
+      responses:
+        '200':
+          description: Bounded list, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiKeyList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [developers]
+      operationId: createApiKey
+      x-permission: developers.manage
+      summary: Create a key; the secret is shown once
+      description: A live key needs KYC level 1 (409 `kyc_required`); sandbox keys are always allowed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApiKeyCreate' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiKeyCreated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api-keys/{apiKeyId}:
+    parameters: [{ $ref: '#/components/parameters/ApiKeyId' }]
+    patch:
+      tags: [developers]
+      operationId: updateApiKey
+      x-permission: developers.manage
+      summary: Rename a key or change its scopes and IP allowlist
+      description: 409 `api_key_revoked`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApiKeyUpdate' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiKey' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [developers]
+      operationId: revokeApiKey
+      x-permission: developers.manage
+      summary: Revoke a key (cannot be undone)
+      responses:
+        '204': { description: Revoked. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /webhooks:
+    get:
+      tags: [developers]
+      operationId: listWebhooks
+      x-permission: developers.manage
+      summary: Webhook endpoints
+      responses:
+        '200':
+          description: Bounded list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [developers]
+      operationId: createWebhook
+      x-permission: developers.manage
+      summary: Add an endpoint; the signing secret is shown once
+      description: 422 `invalid_url` (https required outside dev; private addresses refused).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebhookCreate' }
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookCreated' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /webhooks/{webhookId}:
+    parameters: [{ $ref: '#/components/parameters/WebhookId' }]
+    patch:
+      tags: [developers]
+      operationId: updateWebhook
+      x-permission: developers.manage
+      summary: Change an endpoint's URL, events or enabled state
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebhookUpdate' }
+      responses:
+        '200':
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Webhook' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [developers]
+      operationId: deleteWebhook
+      x-permission: developers.manage
+      summary: Delete an endpoint
+      responses:
+        '204': { description: Deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /webhooks/{webhookId}/deliveries:
+    parameters: [{ $ref: '#/components/parameters/WebhookId' }]
+    get:
+      tags: [developers]
+      operationId: listWebhookDeliveries
+      x-permission: developers.manage
+      summary: Delivery log of an endpoint
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookDeliveryPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /webhook-deliveries/{deliveryId}/replay:
+    parameters: [{ $ref: '#/components/parameters/DeliveryId' }]
+    post:
+      tags: [developers]
+      operationId: replayWebhookDelivery
+      x-permission: developers.manage
+      summary: Send a delivery again
+      responses:
+        '202':
+          description: Queued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookDelivery' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api-logs:
+    get:
+      tags: [developers]
+      operationId: listApiLogs
+      x-permission: developers.manage
+      summary: Public API calls made with the account's keys (last 30 days)
+      parameters:
+        - { name: apiKeyId, in: query, schema: { type: string, format: uuid } }
+        - { name: errorsOnly, in: query, description: Only status >= 400., schema: { type: boolean } }
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApiLogPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ================================================================ support
+  /tickets:
+    get:
+      tags: [support]
+      operationId: listTickets
+      x-permission: support.use
+      summary: The account's support tickets
+      parameters:
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/TicketStatus' } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Recently active first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TicketPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [support]
+      operationId: createTicket
+      x-permission: support.use
+      summary: Open a ticket
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TicketCreate' }
+      responses:
+        '201':
+          description: Opened.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TicketDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /tickets/attachments:
+    post:
+      tags: [support]
+      operationId: uploadTicketAttachment
+      x-permission: support.use
+      summary: Upload an attachment (JPEG, PNG or PDF, at most 10 MB)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/FileUpload' }
+      responses:
+        '201':
+          description: Stored; attach it within 24h.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StoredFile' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /tickets/attachments/{attachmentId}:
+    parameters: [{ $ref: '#/components/parameters/AttachmentId' }]
+    get:
+      tags: [support]
+      operationId: downloadTicketAttachment
+      x-permission: support.use
+      summary: Download an attachment of one of the account's tickets
+      responses:
+        '200':
+          description: The file.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /tickets/{ticketId}:
+    parameters: [{ $ref: '#/components/parameters/TicketId' }]
+    get:
+      tags: [support]
+      operationId: getTicket
+      x-permission: support.use
+      summary: A ticket with its conversation
+      responses:
+        '200':
+          description: The ticket.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TicketDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /tickets/{ticketId}/messages:
+    parameters: [{ $ref: '#/components/parameters/TicketId' }]
+    post:
+      tags: [support]
+      operationId: replyTicket
+      x-permission: support.use
+      summary: Add a message (reopens an answered ticket)
+      description: 409 `ticket_closed`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TicketReply' }
+      responses:
+        '201':
+          description: Added; the ticket after the reply.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TicketDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /tickets/{ticketId}/close:
+    parameters: [{ $ref: '#/components/parameters/TicketId' }]
+    post:
+      tags: [support]
+      operationId: closeTicket
+      x-permission: support.use
+      summary: Close a ticket
+      responses:
+        '200':
+          description: Closed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TicketDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ========================================================== notifications
+  /notifications:
+    get:
+      tags: [notifications]
+      operationId: listNotifications
+      x-permission: session
+      summary: In-panel notifications of the user in the active account
+      parameters:
+        - { name: unread, in: query, schema: { type: boolean } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Newest first, with the unread count.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /notifications/read:
+    post:
+      tags: [notifications]
+      operationId: markNotificationsRead
+      x-permission: session
+      summary: Mark notifications read (`ids`, or all when omitted)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NotificationReadRequest' }
+      responses:
+        '204': { description: Marked. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /notification-preferences:
+    get:
+      tags: [notifications]
+      operationId: getNotificationPreferences
+      x-permission: session
+      summary: Which events reach the user by SMS and email
+      responses:
+        '200':
+          description: The preferences.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationPreferences' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [notifications]
+      operationId: updateNotificationPreferences
+      x-permission: session
+      summary: Save the preferences
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NotificationPreferences' }
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationPreferences' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  # ============================================================== dashboard
+  /dashboard:
+    get:
+      tags: [dashboard]
+      operationId: getDashboard
+      x-permission: session
+      summary: Balance, today vs yesterday, 30-day series, delivery by operator and alerts
+      description: Money fields are null without wallet.read; real traffic only (sandbox excluded).
+      responses:
+        '200':
+          description: The dashboard.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Dashboard' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        default: { $ref: '#/components/responses/Problem' }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: tekma_portal_session
+      description: HttpOnly session cookie set by signup and login.
+
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      description: Page size.
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque `nextCursor` from the previous page.
+      schema: { type: string, maxLength: 500 }
+    From:
+      name: from
+      in: query
+      description: Inclusive lower bound.
+      schema: { type: string, format: date-time }
+    To:
+      name: to
+      in: query
+      description: Exclusive upper bound.
+      schema: { type: string, format: date-time }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-generated unique key (a UUID made when the form opens).
+      schema: { type: string, minLength: 8, maxLength: 128 }
+    SessionId: { name: sessionId, in: path, required: true, schema: { type: string, format: uuid } }
+    UserId: { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
+    InvitationId: { name: invitationId, in: path, required: true, schema: { type: string, format: uuid } }
+    LivenessId: { name: livenessId, in: path, required: true, schema: { type: string, format: uuid } }
+    DocumentId: { name: documentId, in: path, required: true, schema: { type: string, format: uuid } }
+    PaymentId: { name: paymentId, in: path, required: true, schema: { type: string, format: uuid } }
+    InvoiceId: { name: invoiceId, in: path, required: true, schema: { type: string, format: uuid } }
+    MessageId: { name: messageId, in: path, required: true, schema: { type: string, format: uuid } }
+    RequestId: { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
+    TemplateId: { name: templateId, in: path, required: true, schema: { type: string, format: uuid } }
+    LineRequestId: { name: lineRequestId, in: path, required: true, schema: { type: string, format: uuid } }
+    ContactId: { name: contactId, in: path, required: true, schema: { type: string, format: uuid } }
+    GroupId: { name: groupId, in: path, required: true, schema: { type: string, format: uuid } }
+    ApiKeyId: { name: apiKeyId, in: path, required: true, schema: { type: string, format: uuid } }
+    WebhookId: { name: webhookId, in: path, required: true, schema: { type: string, format: uuid } }
+    DeliveryId: { name: deliveryId, in: path, required: true, schema: { type: string, format: uuid } }
+    TicketId: { name: ticketId, in: path, required: true, schema: { type: string, format: uuid } }
+    AttachmentId: { name: attachmentId, in: path, required: true, schema: { type: string, format: uuid } }
+
+  responses:
+    BadRequest:
+      description: '`invalid_json` or `invalid_request`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: '`unauthorized` or an auth code documented on the operation.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: '`forbidden` (missing permission), `no_account` or `csrf_failed`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: '`not_found`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Conflicts with the current state; `code` is documented on the operation.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Gone:
+      description: Expired; `code` is documented on the operation.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PayloadTooLarge:
+      description: '`payload_too_large`.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unprocessable:
+      description: '`validation_failed` with `errors[]`, or a domain code documented on the operation.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    TooManyRequests:
+      description: '`rate_limited` / `too_many_attempts`; retry after Retry-After seconds.'
+      headers:
+        Retry-After:
+          description: Seconds to wait.
+          schema: { type: integer }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    BadGateway:
+      description: '`gateway_error`: the payment gateway or inquiry provider failed.'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Problem:
+      description: Any other error (including 500 `internal`).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    # ------------------------------------------------------------ common
+    Problem:
+      type: object
+      description: RFC 9457 problem details (platform/httpx.WriteError).
+      required: [type, title, status, code]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        code: { type: string, description: Stable machine code. }
+        detail: { type: string }
+        instance: { type: string }
+        requestId: { type: string }
+        errors:
+          type: array
+          items: { $ref: '#/components/schemas/ProblemFieldError' }
+    ProblemFieldError:
+      type: object
+      required: [field, code, message]
+      properties:
+        field: { type: string }
+        code: { type: string }
+        message: { type: string }
+    Rial:
+      type: integer
+      format: int64
+      description: Amount in rial.
+    Mobile:
+      type: string
+      description: Iranian mobile in any common form on input; canonical 989XXXXXXXXX on output.
+      minLength: 10
+      maxLength: 20
+    JalaliDate:
+      type: string
+      description: Jalali date YYYY/MM/DD with Latin digits.
+      pattern: '^1[34][0-9]{2}/[01][0-9]/[0-3][0-9]$'
+    StoredFile:
+      type: object
+      required: [id, fileName, contentType, size, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        fileName: { type: string }
+        contentType: { type: string, enum: [image/jpeg, image/png, application/pdf] }
+        size: { type: integer, format: int64 }
+        createdAt: { type: string, format: date-time }
+    FileUpload:
+      type: object
+      required: [file]
+      properties:
+        file: { type: string, format: binary }
+    IdList:
+      type: object
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items: { type: string, format: uuid }
+    CountResult:
+      type: object
+      required: [count]
+      properties:
+        count: { type: integer }
+
+    # -------------------------------------------------------------- auth
+    OtpPurpose:
+      type: string
+      enum: [signup, login, reset]
+    OtpStartRequest:
+      type: object
+      required: [mobile, purpose]
+      properties:
+        mobile: { $ref: '#/components/schemas/Mobile' }
+        purpose: { $ref: '#/components/schemas/OtpPurpose' }
+    OtpChallenge:
+      type: object
+      required: [challengeId, expiresInSeconds, resendInSeconds, codeLength]
+      properties:
+        challengeId: { type: string, format: uuid }
+        expiresInSeconds: { type: integer }
+        resendInSeconds: { type: integer }
+        codeLength: { type: integer, description: Digits of the code (5). }
+    OtpCode:
+      type: string
+      pattern: '^[0-9]{5}$'
+    AccountType:
+      type: string
+      enum: [individual, company]
+    Password:
+      type: string
+      minLength: 8
+      maxLength: 128
+    SignupRequest:
+      type: object
+      required: [challengeId, code, name, password, accountType, acceptTerms]
+      properties:
+        challengeId: { type: string, format: uuid }
+        code: { $ref: '#/components/schemas/OtpCode' }
+        name: { type: string, minLength: 2, maxLength: 100, description: The person's name. }
+        password: { $ref: '#/components/schemas/Password' }
+        accountType: { $ref: '#/components/schemas/AccountType' }
+        accountName: { type: string, minLength: 2, maxLength: 150, description: Company accounts; default = the person's name. }
+        acceptTerms: { type: boolean, enum: [true] }
+    LoginRequest:
+      type: object
+      required: [mobile, password]
+      properties:
+        mobile: { $ref: '#/components/schemas/Mobile' }
+        password: { type: string, minLength: 1, maxLength: 128 }
+        remember: { type: boolean, default: false, description: 7-day idle timeout instead of 12 hours. }
+    LoginOtpRequest:
+      type: object
+      required: [challengeId, code]
+      properties:
+        challengeId: { type: string, format: uuid }
+        code: { $ref: '#/components/schemas/OtpCode' }
+        remember: { type: boolean, default: false }
+    LoginResult:
+      type: object
+      required: [next]
+      properties:
+        next: { type: string, enum: [done, totp] }
+        challengeId: { type: string, format: uuid, description: For /auth/login/totp when `next = totp`. }
+        me: { $ref: '#/components/schemas/Me' }
+    TotpLoginRequest:
+      type: object
+      required: [challengeId, code]
+      properties:
+        challengeId: { type: string, format: uuid }
+        code: { type: string, pattern: '^[0-9]{6}$' }
+    PasswordResetRequest:
+      type: object
+      required: [challengeId, code, newPassword]
+      properties:
+        challengeId: { type: string, format: uuid }
+        code: { $ref: '#/components/schemas/OtpCode' }
+        newPassword: { $ref: '#/components/schemas/Password' }
+    ChangePasswordRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: { type: string, minLength: 1, maxLength: 128 }
+        newPassword: { $ref: '#/components/schemas/Password' }
+    EmailVerifyRequest:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string, minLength: 10, maxLength: 200 }
+    ProfileUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        email: { type: string, format: email, maxLength: 200, nullable: true }
+    SwitchAccountRequest:
+      type: object
+      required: [accountId]
+      properties:
+        accountId: { type: string, format: uuid }
+    TotpSetup:
+      type: object
+      required: [secret, otpauthUrl]
+      properties:
+        secret: { type: string }
+        otpauthUrl: { type: string }
+    TotpCodeRequest:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string, pattern: '^[0-9]{6}$' }
+    TotpDisableRequest:
+      type: object
+      required: [password]
+      properties:
+        password: { type: string, minLength: 1, maxLength: 128 }
+    User:
+      type: object
+      required: [id, name, mobile, email, emailVerified, totpEnabled, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        mobile: { type: string }
+        email: { type: string, nullable: true }
+        emailVerified: { type: boolean }
+        totpEnabled: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    Role:
+      type: string
+      description: Role of a user in an account (customers.Role).
+      enum: [owner, admin, finance, sender, developer, viewer]
+      x-role-permissions:
+        owner: [account.manage, activity.read, team.manage, kyc.manage, wallet.read, wallet.pay, messages.send, messages.read, templates.manage, contacts.read, contacts.manage, lines.request, developers.manage, support.use]
+        admin: [account.manage, activity.read, team.manage, kyc.manage, wallet.read, wallet.pay, messages.send, messages.read, templates.manage, contacts.read, contacts.manage, lines.request, developers.manage, support.use]
+        finance: [wallet.read, wallet.pay, messages.read, support.use]
+        sender: [messages.send, messages.read, templates.manage, contacts.read, contacts.manage, support.use]
+        developer: [messages.read, templates.manage, developers.manage, support.use]
+        viewer: [wallet.read, messages.read, contacts.read, support.use]
+    Permission:
+      type: string
+      description: customers.Permission; `x-permission` values (plus `session`).
+      enum: [account.manage, activity.read, team.manage, kyc.manage, wallet.read, wallet.pay, messages.send, messages.read, templates.manage, contacts.read, contacts.manage, lines.request, developers.manage, support.use]
+    AccountMembership:
+      type: object
+      required: [accountId, name, role, type, kycLevel, status]
+      properties:
+        accountId: { type: string, format: uuid }
+        name: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        type: { $ref: '#/components/schemas/AccountType' }
+        kycLevel: { $ref: '#/components/schemas/KycLevel' }
+        status: { $ref: '#/components/schemas/AccountStatus' }
+    PendingInvitation:
+      type: object
+      required: [id, accountName, role, invitedBy, expiresAt]
+      properties:
+        id: { type: string, format: uuid }
+        accountName: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        invitedBy: { type: string, description: Inviter's name. }
+        expiresAt: { type: string, format: date-time }
+    Me:
+      type: object
+      required: [user, account, accounts, role, permissions, csrfToken, invitations]
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        account:
+          allOf: [{ $ref: '#/components/schemas/Account' }]
+          nullable: true
+          description: The active account; null when the user belongs to none.
+        accounts:
+          type: array
+          items: { $ref: '#/components/schemas/AccountMembership' }
+        role:
+          allOf: [{ $ref: '#/components/schemas/Role' }]
+          nullable: true
+        permissions:
+          type: array
+          items: { $ref: '#/components/schemas/Permission' }
+        csrfToken: { type: string }
+        invitations:
+          type: array
+          description: Pending invitations addressed to the user's mobile.
+          items: { $ref: '#/components/schemas/PendingInvitation' }
+    Session:
+      type: object
+      required: [id, current, ip, userAgent, remember, createdAt, lastSeenAt]
+      properties:
+        id: { type: string, format: uuid }
+        current: { type: boolean }
+        ip: { type: string }
+        userAgent: { type: string }
+        remember: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time }
+    SessionList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Session' } }
+        nextCursor: { type: string, nullable: true }
+
+    # ----------------------------------------------------------- account
+    AccountStatus:
+      type: string
+      description: tenant.Status.
+      enum: [pending_kyc, active, suspended, closed]
+    Account:
+      type: object
+      required: [id, name, type, status, kycStatus, kycLevel, legalName, canSend, dailyMessageLimit, maxTps, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        type: { $ref: '#/components/schemas/AccountType' }
+        status: { $ref: '#/components/schemas/AccountStatus' }
+        kycStatus: { $ref: '#/components/schemas/KycStatus' }
+        kycLevel: { $ref: '#/components/schemas/KycLevel' }
+        legalName: { type: string, nullable: true, description: Official name from KYC. }
+        canSend: { type: boolean, description: Real (non-sandbox) sending is allowed. }
+        dailyMessageLimit: { type: integer, format: int64 }
+        maxTps: { type: integer }
+        createdAt: { type: string, format: date-time }
+    AccountUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 2, maxLength: 150 }
+    ActivityEntry:
+      type: object
+      required: [id, actorType, actorName, action, entityType, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        actorType: { type: string, enum: [customer, admin, system, api_key] }
+        actorName: { type: string, nullable: true }
+        action: { type: string, description: 'e.g. member.invite, api_key.create, sms.send.' }
+        entityType: { type: string }
+        entityId: { type: string, nullable: true }
+        ip: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    ActivityPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ActivityEntry' } }
+        nextCursor: { type: string, nullable: true }
+
+    # -------------------------------------------------------------- team
+    Member:
+      type: object
+      required: [userId, name, mobile, role, joinedAt, isYou]
+      properties:
+        userId: { type: string, format: uuid }
+        name: { type: string }
+        mobile: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        joinedAt: { type: string, format: date-time }
+        isYou: { type: boolean }
+    MemberList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Member' } }
+        nextCursor: { type: string, nullable: true }
+    MemberUpdate:
+      type: object
+      required: [role]
+      properties:
+        role: { $ref: '#/components/schemas/InvitableRole' }
+    InvitableRole:
+      type: string
+      enum: [admin, finance, sender, developer, viewer]
+    InvitationCreate:
+      type: object
+      required: [mobile, role]
+      properties:
+        mobile: { $ref: '#/components/schemas/Mobile' }
+        role: { $ref: '#/components/schemas/InvitableRole' }
+    Invitation:
+      type: object
+      required: [id, mobile, role, invitedBy, createdAt, expiresAt]
+      properties:
+        id: { type: string, format: uuid }
+        mobile: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        invitedBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+    InvitationList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Invitation' } }
+        nextCursor: { type: string, nullable: true }
+
+    # --------------------------------------------------------------- kyc
+    KycLevel:
+      type: integer
+      minimum: 0
+      maximum: 2
+      description: 0 signup, 1 basic (automatic), 2 full.
+    KycStatus:
+      type: string
+      description: tenant.KYCStatus.
+      enum: [not_submitted, checking, pending, verified, rejected]
+    KycReasonCode:
+      type: string
+      description: Why a check or review failed; the panel shows a fixed Persian text and the fix.
+      enum:
+        - invalid_national_code
+        - identity_mismatch
+        - deceased
+        - under_age
+        - shahkar_mismatch
+        - postal_invalid
+        - company_not_found
+        - company_inactive
+        - not_signatory
+        - document_unreadable
+        - document_missing
+        - name_mismatch
+        - liveness_failed
+        - provider_unavailable
+        - other
+    KycStepKey:
+      type: string
+      enum: [mobile, identity, company, documents, liveness, commitment, review]
+    KycStepStatus:
+      type: string
+      enum: [done, current, todo, failed, waiting]
+    KycStep:
+      type: object
+      required: [key, level, status]
+      properties:
+        key: { $ref: '#/components/schemas/KycStepKey' }
+        level: { $ref: '#/components/schemas/KycLevel' }
+        status: { $ref: '#/components/schemas/KycStepStatus' }
+        reason: { $ref: '#/components/schemas/KycReasonCode' }
+    KycPerson:
+      type: object
+      required: [fullName, nationalCodeMasked, birthDate]
+      properties:
+        fullName: { type: string, nullable: true, description: From the civil registry once checked. }
+        nationalCodeMasked: { type: string, description: 'e.g. 12******90.' }
+        birthDate: { $ref: '#/components/schemas/JalaliDate' }
+    KycCompany:
+      type: object
+      required: [nationalId, name, registrationNumber, status, signatoryMatch]
+      properties:
+        nationalId: { type: string }
+        name: { type: string, nullable: true }
+        registrationNumber: { type: string, nullable: true }
+        status: { type: string, nullable: true, enum: [active, dissolved, liquidating, unknown, null] }
+        signatoryMatch: { type: boolean, nullable: true }
+        economicCode: { type: string, nullable: true }
+    Address:
+      type: object
+      required: [postalCode, province, city, line]
+      properties:
+        postalCode: { type: string }
+        province: { type: string }
+        city: { type: string }
+        line: { type: string }
+    KycState:
+      type: object
+      required: [level, status, accountType, steps, person, company, address, rejection, attemptsLeft, commitmentSigned, livenessPassed, documents]
+      properties:
+        level: { $ref: '#/components/schemas/KycLevel' }
+        status: { $ref: '#/components/schemas/KycStatus' }
+        accountType: { $ref: '#/components/schemas/AccountType' }
+        steps:
+          type: array
+          description: Ordered steps of the current path (individual or company), level 1 then 2.
+          items: { $ref: '#/components/schemas/KycStep' }
+        person:
+          allOf: [{ $ref: '#/components/schemas/KycPerson' }]
+          nullable: true
+        company:
+          allOf: [{ $ref: '#/components/schemas/KycCompany' }]
+          nullable: true
+        address:
+          allOf: [{ $ref: '#/components/schemas/Address' }]
+          nullable: true
+        rejection:
+          allOf: [{ $ref: '#/components/schemas/KycReasonCode' }]
+          nullable: true
+          description: Reason of the last rejection or failed check, until resubmitted.
+        attemptsLeft: { type: integer, description: Automatic level-1 attempts left today. }
+        commitmentSigned: { type: boolean }
+        livenessPassed: { type: boolean }
+        documents:
+          type: array
+          items: { $ref: '#/components/schemas/KycDocument' }
+    PostalLookupRequest:
+      type: object
+      required: [postalCode]
+      properties:
+        postalCode: { type: string, pattern: '^[0-9]{10}$' }
+    KycPersonRequest:
+      type: object
+      required: [nationalCode, birthDate, postalCode, consent]
+      properties:
+        nationalCode: { type: string, pattern: '^[0-9]{10}$' }
+        birthDate: { $ref: '#/components/schemas/JalaliDate' }
+        postalCode: { type: string, pattern: '^[0-9]{10}$' }
+        consent: { type: boolean, enum: [true], description: Consent to the registry inquiries (versioned text). }
+    KycCompanyRequest:
+      type: object
+      required: [nationalId, consent]
+      properties:
+        nationalId: { type: string, pattern: '^[0-9]{11}$' }
+        economicCode: { type: string, pattern: '^[0-9]{12}$' }
+        consent: { type: boolean, enum: [true] }
+    LivenessSession:
+      type: object
+      required: [id, status, phrase, expiresAt]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [started, passed, failed, expired] }
+        phrase: { type: string, description: Persian digits/words to read aloud in the video. }
+        expiresAt: { type: string, format: date-time }
+        reason: { $ref: '#/components/schemas/KycReasonCode' }
+    LivenessUpload:
+      type: object
+      required: [file]
+      properties:
+        file: { type: string, format: binary, description: Video (webm/mp4) or photo (jpeg/png). }
+    KycDocumentType:
+      type: string
+      enum: [national_card, selfie, official_gazette, letterhead_introduction, business_license, enamad, other]
+    KycDocument:
+      type: object
+      required: [id, type, fileName, contentType, size, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        type: { $ref: '#/components/schemas/KycDocumentType' }
+        fileName: { type: string }
+        contentType: { type: string }
+        size: { type: integer, format: int64 }
+        status: { type: string, enum: [pending, accepted, rejected] }
+        reason: { $ref: '#/components/schemas/KycReasonCode' }
+        createdAt: { type: string, format: date-time }
+    KycDocumentList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/KycDocument' } }
+        nextCursor: { type: string, nullable: true }
+    KycDocumentUpload:
+      type: object
+      required: [type, file]
+      properties:
+        type: { $ref: '#/components/schemas/KycDocumentType' }
+        file: { type: string, format: binary }
+    Commitment:
+      type: object
+      required: [version, text, signedAt]
+      properties:
+        version: { type: string }
+        text: { type: string, description: Persian text of the letter. }
+        signedAt: { type: string, format: date-time, nullable: true }
+    CommitmentAcceptRequest:
+      type: object
+      required: [challengeId, code]
+      properties:
+        challengeId: { type: string, format: uuid }
+        code: { $ref: '#/components/schemas/OtpCode' }
+
+    # ------------------------------------------------------------ wallet
+    Wallet:
+      type: object
+      required: [available, held, currency, topupMin, topupMax, lowBalance]
+      properties:
+        available: { $ref: '#/components/schemas/Rial' }
+        held: { $ref: '#/components/schemas/Rial' }
+        currency: { type: string, enum: [IRR] }
+        topupMin: { $ref: '#/components/schemas/Rial' }
+        topupMax: { $ref: '#/components/schemas/Rial' }
+        lowBalance: { type: boolean, description: Below the low-balance alert threshold. }
+    LedgerEntry:
+      type: object
+      required: [id, account, amount, kind, ref, memo, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        account: { type: string, enum: [available, held] }
+        amount: { $ref: '#/components/schemas/Rial' }
+        kind: { type: string, description: 'topup, topup_online, hold, capture, release, refund, adjustment, …' }
+        ref: { type: string, nullable: true }
+        memo: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    LedgerPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/LedgerEntry' } }
+        nextCursor: { type: string, nullable: true }
+    PriceRow:
+      type: object
+      required: [channel, operator, encoding, lineClass, unitNet, unitVat, levy, unitTotal]
+      properties:
+        channel: { type: string, enum: [sms, otp, voice_tts, voice_file, voice_otp, smart] }
+        operator: { type: string, enum: [any, mci, irancell, rightel, mvno] }
+        encoding: { type: string, enum: [any, gsm7, ucs2] }
+        lineClass: { type: string, enum: [any, advertising, service, otp] }
+        unitNet: { $ref: '#/components/schemas/Rial' }
+        unitVat: { $ref: '#/components/schemas/Rial' }
+        levy: { $ref: '#/components/schemas/Rial' }
+        unitTotal: { $ref: '#/components/schemas/Rial' }
+    PriceList:
+      type: object
+      required: [name, vatPercent, levyPerPart, items]
+      properties:
+        name: { type: string }
+        vatPercent: { type: number }
+        levyPerPart: { $ref: '#/components/schemas/Rial' }
+        items: { type: array, items: { $ref: '#/components/schemas/PriceRow' } }
+    PaymentStatus:
+      type: string
+      enum: [pending, paid, failed, canceled, expired]
+    Payment:
+      type: object
+      required: [id, amount, status, gateway, redirectUrl, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        amount: { $ref: '#/components/schemas/Rial' }
+        status: { $ref: '#/components/schemas/PaymentStatus' }
+        gateway: { type: string, description: 'zibal, vandar or fake (dev).' }
+        redirectUrl: { type: string, nullable: true, description: Gateway page while pending. }
+        refNumber: { type: string, nullable: true, description: Bank reference after payment. }
+        cardMasked: { type: string, nullable: true }
+        failureCode: { type: string, nullable: true }
+        invoiceId: { type: string, format: uuid, nullable: true }
+        createdAt: { type: string, format: date-time }
+        paidAt: { type: string, format: date-time, nullable: true }
+    PaymentPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Payment' } }
+        nextCursor: { type: string, nullable: true }
+    PaymentCreate:
+      type: object
+      required: [amount]
+      properties:
+        amount: { type: integer, format: int64, minimum: 1 }
+    TopupStatus:
+      type: string
+      enum: [pending, approved, rejected]
+    Topup:
+      type: object
+      required: [id, amount, reference, paidAt, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        amount: { $ref: '#/components/schemas/Rial' }
+        reference: { type: string }
+        paidAt: { type: string, format: date-time }
+        status: { $ref: '#/components/schemas/TopupStatus' }
+        note: { type: string, nullable: true, description: Reviewer's note (e.g. why rejected). }
+        createdAt: { type: string, format: date-time }
+    TopupPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Topup' } }
+        nextCursor: { type: string, nullable: true }
+    TopupCreate:
+      type: object
+      required: [amount, reference, paidAt, receiptFileId]
+      properties:
+        amount: { type: integer, format: int64, minimum: 1 }
+        reference: { type: string, minLength: 3, maxLength: 64 }
+        paidAt: { type: string, format: date-time }
+        receiptFileId: { type: string, format: uuid }
+    Party:
+      type: object
+      required: [name, nationalId, economicCode, address, postalCode]
+      properties:
+        name: { type: string }
+        nationalId: { type: string, nullable: true }
+        economicCode: { type: string, nullable: true }
+        address: { type: string, nullable: true }
+        postalCode: { type: string, nullable: true }
+    Invoice:
+      type: object
+      required: [id, number, kind, amount, issuedAt, seller, buyer, description]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string }
+        kind: { type: string, enum: [prepayment], description: 'Wallet top-up (VAT is charged per message when used).' }
+        amount: { $ref: '#/components/schemas/Rial' }
+        description: { type: string }
+        paymentId: { type: string, format: uuid, nullable: true }
+        refNumber: { type: string, nullable: true }
+        seller: { $ref: '#/components/schemas/Party' }
+        buyer: { $ref: '#/components/schemas/Party' }
+        issuedAt: { type: string, format: date-time }
+    InvoicePage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Invoice' } }
+        nextCursor: { type: string, nullable: true }
+
+    # --------------------------------------------------------- messaging
+    MessageStatus:
+      type: string
+      description: providers.Status.
+      enum: [ACCEPTED, DEFERRED, QUEUED, SUBMITTING, SUBMITTED, QUEUED_AT_PROVIDER, SENT_TO_OPERATOR, DELIVERED, UNDELIVERED, EXPIRED, UNKNOWN, REJECTED_BLACKLIST, REJECTED_CONTENT, REJECTED_SENDER, REJECTED_INVALID, FAILED_PROVIDER, FAILED, AMBIGUOUS, CANCELED]
+    Encoding:
+      type: string
+      enum: [gsm7, ucs2]
+    P2PItem:
+      type: object
+      required: [recipient, body]
+      properties:
+        recipient: { $ref: '#/components/schemas/Mobile' }
+        body: { type: string, minLength: 1, maxLength: 4000 }
+    SmsSendRequest:
+      type: object
+      description: |
+        Exactly one audience: `recipients` (one body), `groupIds` (one body;
+        `{name}` and custom field keys in the body are filled per contact,
+        which makes it a per-recipient send) or `p2p`.
+      properties:
+        sender: { type: string, maxLength: 20, description: Line number; default line when omitted. }
+        recipients:
+          type: array
+          maxItems: 50000
+          items: { type: string, maxLength: 20 }
+        groupIds:
+          type: array
+          maxItems: 20
+          items: { type: string, format: uuid }
+        p2p:
+          type: array
+          maxItems: 5000
+          items: { $ref: '#/components/schemas/P2PItem' }
+        body: { type: string, maxLength: 4000 }
+        sendAt: { type: string, format: date-time, description: Schedule (future, at most 30 days). }
+        sandbox: { type: boolean, default: false, description: Simulate without providers or money. }
+    RecipientIssue:
+      type: object
+      required: [index, recipient, reason]
+      properties:
+        index: { type: integer }
+        recipient: { type: string }
+        reason: { type: string, description: 'invalid, landline, foreign, duplicate, opted_out, blacklisted.' }
+    SmsWarning:
+      type: string
+      enum: [advertising_window, opt_out_missing, links, scheduled, sandbox, low_balance]
+    SmsQuote:
+      type: object
+      required: [recipients, issues, parts, encoding, characters, net, vat, levy, total, balance, sufficient, warnings, sender]
+      properties:
+        recipients: { type: integer, description: Valid unique recipients. }
+        issues:
+          type: array
+          maxItems: 100
+          description: First 100 skipped recipients.
+          items: { $ref: '#/components/schemas/RecipientIssue' }
+        issuesTotal: { type: integer }
+        parts: { type: integer, description: Total parts over all recipients. }
+        partsPerMessage: { type: integer, description: Parts of the longest body. }
+        encoding: { $ref: '#/components/schemas/Encoding' }
+        characters: { type: integer, description: Characters of the (longest) body. }
+        net: { $ref: '#/components/schemas/Rial' }
+        vat: { $ref: '#/components/schemas/Rial' }
+        levy: { $ref: '#/components/schemas/Rial' }
+        total: { $ref: '#/components/schemas/Rial' }
+        balance: { $ref: '#/components/schemas/Rial' }
+        sufficient: { type: boolean }
+        sender: { type: string, description: The line that would be used. }
+        lineClass: { type: string, enum: [advertising, service, otp] }
+        warnings:
+          type: array
+          items: { $ref: '#/components/schemas/SmsWarning' }
+    SmsSendResult:
+      type: object
+      required: [requestIds, accepted, rejected, totalParts, totalPrice, status, sandbox]
+      properties:
+        requestIds: { type: array, items: { type: string, format: uuid } }
+        accepted: { type: integer }
+        rejected: { type: integer }
+        totalParts: { type: integer }
+        totalPrice: { $ref: '#/components/schemas/Rial' }
+        status: { type: string, enum: [queued, scheduled, deferred] }
+        sendAt: { type: string, format: date-time, nullable: true }
+        sandbox: { type: boolean }
+    OtpTestRequest:
+      type: object
+      required: [templateId]
+      properties:
+        templateId: { type: string, format: uuid }
+        params:
+          type: array
+          maxItems: 10
+          items: { type: string, maxLength: 100 }
+        sandbox: { type: boolean, default: false }
+    Message:
+      type: object
+      required: [id, requestId, recipient, sender, status, parts, price, sandbox, statusAt, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        requestId: { type: string, format: uuid }
+        recipient: { type: string }
+        sender: { type: string }
+        operator: { type: string, enum: [mci, irancell, rightel, mvno, unknown] }
+        status: { $ref: '#/components/schemas/MessageStatus' }
+        parts: { type: integer }
+        price: { $ref: '#/components/schemas/Rial' }
+        sandbox: { type: boolean }
+        errorCode: { type: string, nullable: true }
+        statusAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    MessageEvent:
+      type: object
+      required: [to, at]
+      properties:
+        from:
+          allOf: [{ $ref: '#/components/schemas/MessageStatus' }]
+          nullable: true
+        to: { $ref: '#/components/schemas/MessageStatus' }
+        at: { type: string, format: date-time }
+    MessageDetail:
+      allOf:
+        - $ref: '#/components/schemas/Message'
+        - type: object
+          required: [body, events]
+          properties:
+            body: { type: string }
+            events:
+              type: array
+              items: { $ref: '#/components/schemas/MessageEvent' }
+    MessagePage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Message' } }
+        nextCursor: { type: string, nullable: true }
+    MessageRequest:
+      type: object
+      required: [id, kind, source, sender, bodyPreview, recipients, rejected, statusCounts, sandbox, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [sms, p2p, otp] }
+        source: { type: string, enum: [api, panel] }
+        sender: { type: string }
+        bodyPreview: { type: string, description: First 120 characters. }
+        recipients: { type: integer }
+        rejected: { type: integer }
+        statusCounts:
+          type: object
+          additionalProperties: { type: integer }
+        totalPrice: { $ref: '#/components/schemas/Rial' }
+        sandbox: { type: boolean }
+        sendAt: { type: string, format: date-time, nullable: true }
+        canceledAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+    MessageRequestPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/MessageRequest' } }
+        nextCursor: { type: string, nullable: true }
+    InboundMessage:
+      type: object
+      required: [id, line, from, body, receivedAt]
+      properties:
+        id: { type: string, format: uuid }
+        line: { type: string }
+        from: { type: string }
+        body: { type: string }
+        optOut: { type: boolean, description: The message is an opt-out (لغو۱۱). }
+        receivedAt: { type: string, format: date-time }
+    InboundPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/InboundMessage' } }
+        nextCursor: { type: string, nullable: true }
+    TemplateStatus:
+      type: string
+      enum: [pending, approved, rejected]
+    Template:
+      type: object
+      required: [id, kind, title, body, paramCount, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [otp, text] }
+        title: { type: string, nullable: true }
+        body: { type: string }
+        paramCount: { type: integer }
+        status: { $ref: '#/components/schemas/TemplateStatus' }
+        reviewNote: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+    TemplateList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Template' } }
+        nextCursor: { type: string, nullable: true }
+    TemplateCreate:
+      type: object
+      required: [kind, body]
+      properties:
+        kind: { type: string, enum: [otp, text] }
+        title: { type: string, maxLength: 100 }
+        body: { type: string, minLength: 3, maxLength: 1000 }
+
+    # ------------------------------------------------------------- lines
+    LineClass:
+      type: string
+      enum: [advertising, service, otp]
+    Line:
+      type: object
+      required: [id, number, type, class, shared, inbound, status, isDefault]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string }
+        type: { type: string, enum: [sms, voice] }
+        class: { $ref: '#/components/schemas/LineClass' }
+        shared: { type: boolean }
+        inbound: { type: boolean }
+        status: { type: string, enum: [active, inactive, expired] }
+        isDefault: { type: boolean }
+    LineList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Line' } }
+        nextCursor: { type: string, nullable: true }
+    LineRequestKind:
+      type: string
+      enum: [dedicated, service_conversion]
+    LineRequestStatus:
+      type: string
+      enum: [submitted, in_review, waiting_operator, approved, rejected, canceled]
+    LineRequestChecklistItem:
+      type: object
+      required: [key, done]
+      properties:
+        key: { type: string, description: 'kyc_level2, company, commitment_letter, consent_list, promissory_note, enamad, operator_approval.' }
+        done: { type: boolean }
+    LineRequest:
+      type: object
+      required: [id, kind, status, checklist, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/LineRequestKind' }
+        prefix: { type: string, nullable: true, enum: ['1000', '2000', '3000', '9000', '5000', null] }
+        preferredNumber: { type: string, nullable: true }
+        lineId: { type: string, format: uuid, nullable: true, description: Line to convert (service_conversion). }
+        note: { type: string, nullable: true }
+        status: { $ref: '#/components/schemas/LineRequestStatus' }
+        adminNote: { type: string, nullable: true }
+        checklist:
+          type: array
+          items: { $ref: '#/components/schemas/LineRequestChecklistItem' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    LineRequestList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/LineRequest' } }
+        nextCursor: { type: string, nullable: true }
+    LineRequestCreate:
+      type: object
+      required: [kind]
+      properties:
+        kind: { $ref: '#/components/schemas/LineRequestKind' }
+        prefix: { type: string, enum: ['1000', '2000', '3000', '9000', '5000'] }
+        preferredNumber: { type: string, pattern: '^[0-9]{4,14}$' }
+        lineId: { type: string, format: uuid }
+        note: { type: string, maxLength: 1000 }
+
+    # ---------------------------------------------------------- contacts
+    Contact:
+      type: object
+      required: [id, mobile, name, fields, groupIds, optedOut, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        mobile: { type: string }
+        name: { type: string, nullable: true }
+        fields:
+          type: object
+          additionalProperties: { type: string }
+        groupIds: { type: array, items: { type: string, format: uuid } }
+        optedOut: { type: boolean, description: Sent لغو۱۱ to one of the account's lines or blacklisted. }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ContactPage:
+      type: object
+      required: [items, nextCursor, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Contact' } }
+        nextCursor: { type: string, nullable: true }
+        total: { type: integer, description: Matching contacts. }
+    ContactCreate:
+      type: object
+      required: [mobile]
+      properties:
+        mobile: { $ref: '#/components/schemas/Mobile' }
+        name: { type: string, maxLength: 100 }
+        fields:
+          type: object
+          additionalProperties: { type: string, maxLength: 200 }
+        groupIds:
+          type: array
+          maxItems: 50
+          items: { type: string, format: uuid }
+    ContactUpdate:
+      type: object
+      properties:
+        name: { type: string, maxLength: 100, nullable: true }
+        fields:
+          type: object
+          additionalProperties: { type: string, maxLength: 200 }
+        groupIds:
+          type: array
+          maxItems: 50
+          items: { type: string, format: uuid }
+    ContactGroup:
+      type: object
+      required: [id, name, size, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        size: { type: integer }
+        createdAt: { type: string, format: date-time }
+    ContactGroupList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ContactGroup' } }
+        nextCursor: { type: string, nullable: true }
+    ContactGroupInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+    ContactField:
+      type: object
+      required: [key, label]
+      properties:
+        key: { type: string, pattern: '^[a-z][a-z0-9_]{0,29}$' }
+        label: { type: string, minLength: 1, maxLength: 50 }
+    ContactFieldList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 20
+          items: { $ref: '#/components/schemas/ContactField' }
+        nextCursor: { type: string, nullable: true }
+    ContactImportUpload:
+      type: object
+      required: [file]
+      properties:
+        file: { type: string, format: binary }
+        groupId: { type: string, format: uuid, description: Also add every imported contact to this group. }
+    ContactImportResult:
+      type: object
+      required: [rows, created, updated, duplicates, invalid, issues]
+      properties:
+        rows: { type: integer }
+        created: { type: integer }
+        updated: { type: integer }
+        duplicates: { type: integer }
+        invalid: { type: integer }
+        issues:
+          type: array
+          maxItems: 100
+          description: First 100 rows that were skipped.
+          items:
+            type: object
+            required: [row, value, reason]
+            properties:
+              row: { type: integer }
+              value: { type: string }
+              reason: { type: string, enum: [invalid_mobile, landline, foreign, empty] }
+
+    # -------------------------------------------------------- developers
+    ApiScope:
+      type: string
+      enum: ['sms:send', 'otp:send', 'voice:send', 'messages:read', 'inbound:read', 'account:read']
+    ApiKey:
+      type: object
+      required: [id, name, prefix, live, scopes, allowedIps, lastUsedAt, expiresAt, revokedAt, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        prefix: { type: string, description: 'e.g. sk_live_ab12cd.' }
+        live: { type: boolean }
+        scopes: { type: array, items: { $ref: '#/components/schemas/ApiScope' } }
+        allowedIps: { type: array, items: { type: string } }
+        lastUsedAt: { type: string, format: date-time, nullable: true }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        revokedAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+    ApiKeyList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ApiKey' } }
+        nextCursor: { type: string, nullable: true }
+    ApiKeyCreate:
+      type: object
+      required: [name, live, scopes]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        live: { type: boolean }
+        scopes:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/ApiScope' }
+        allowedIps:
+          type: array
+          maxItems: 50
+          items: { type: string, maxLength: 50 }
+        expiresAt: { type: string, format: date-time }
+    ApiKeyCreated:
+      type: object
+      required: [key, secret]
+      properties:
+        key: { $ref: '#/components/schemas/ApiKey' }
+        secret: { type: string, description: The full key; shown once. }
+    ApiKeyUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80 }
+        scopes:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/ApiScope' }
+        allowedIps:
+          type: array
+          maxItems: 50
+          items: { type: string, maxLength: 50 }
+    WebhookEvent:
+      type: string
+      enum: [message.status_changed, inbound.received]
+    Webhook:
+      type: object
+      required: [id, url, events, description, enabled, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        url: { type: string }
+        events: { type: array, items: { $ref: '#/components/schemas/WebhookEvent' } }
+        description: { type: string, nullable: true }
+        enabled: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    WebhookList:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Webhook' } }
+        nextCursor: { type: string, nullable: true }
+    WebhookCreate:
+      type: object
+      required: [url, events]
+      properties:
+        url: { type: string, maxLength: 2000 }
+        events:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/WebhookEvent' }
+        description: { type: string, maxLength: 500 }
+    WebhookCreated:
+      type: object
+      required: [webhook, secret]
+      properties:
+        webhook: { $ref: '#/components/schemas/Webhook' }
+        secret: { type: string, description: '`whsec_…`; shown once.' }
+    WebhookUpdate:
+      type: object
+      properties:
+        url: { type: string, maxLength: 2000 }
+        events:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/WebhookEvent' }
+        description: { type: string, maxLength: 500, nullable: true }
+        enabled: { type: boolean }
+    WebhookDelivery:
+      type: object
+      required: [id, event, status, attempts, responseStatus, createdAt, lastAttemptAt]
+      properties:
+        id: { type: string, format: uuid }
+        event: { $ref: '#/components/schemas/WebhookEvent' }
+        status: { type: string, enum: [pending, delivered, failed] }
+        attempts: { type: integer }
+        responseStatus: { type: integer, nullable: true }
+        error: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        lastAttemptAt: { type: string, format: date-time, nullable: true }
+    WebhookDeliveryPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/WebhookDelivery' } }
+        nextCursor: { type: string, nullable: true }
+    ApiLog:
+      type: object
+      required: [id, apiKeyId, keyPrefix, method, path, status, durationMs, ip, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        apiKeyId: { type: string, format: uuid }
+        keyPrefix: { type: string }
+        method: { type: string }
+        path: { type: string, description: Phone numbers masked. }
+        status: { type: integer }
+        errorCode: { type: string, nullable: true }
+        durationMs: { type: integer }
+        ip: { type: string }
+        createdAt: { type: string, format: date-time }
+    ApiLogPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ApiLog' } }
+        nextCursor: { type: string, nullable: true }
+
+    # ----------------------------------------------------------- support
+    TicketCategory:
+      type: string
+      enum: [technical, billing, kyc, lines, other]
+    TicketStatus:
+      type: string
+      enum: [open, answered, closed]
+    Ticket:
+      type: object
+      required: [id, number, subject, category, status, createdAt, lastMessageAt]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: integer, description: Human-friendly ticket number. }
+        subject: { type: string }
+        category: { $ref: '#/components/schemas/TicketCategory' }
+        status: { $ref: '#/components/schemas/TicketStatus' }
+        createdAt: { type: string, format: date-time }
+        lastMessageAt: { type: string, format: date-time }
+    TicketMessage:
+      type: object
+      required: [id, author, authorName, body, attachments, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        author: { type: string, enum: [customer, staff] }
+        authorName: { type: string }
+        body: { type: string }
+        attachments: { type: array, items: { $ref: '#/components/schemas/StoredFile' } }
+        createdAt: { type: string, format: date-time }
+    TicketDetail:
+      allOf:
+        - $ref: '#/components/schemas/Ticket'
+        - type: object
+          required: [messages]
+          properties:
+            messages:
+              type: array
+              items: { $ref: '#/components/schemas/TicketMessage' }
+    TicketPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Ticket' } }
+        nextCursor: { type: string, nullable: true }
+    TicketCreate:
+      type: object
+      required: [subject, category, body]
+      properties:
+        subject: { type: string, minLength: 3, maxLength: 150 }
+        category: { $ref: '#/components/schemas/TicketCategory' }
+        body: { type: string, minLength: 3, maxLength: 5000 }
+        attachmentIds:
+          type: array
+          maxItems: 5
+          items: { type: string, format: uuid }
+    TicketReply:
+      type: object
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 5000 }
+        attachmentIds:
+          type: array
+          maxItems: 5
+          items: { type: string, format: uuid }
+
+    # ----------------------------------------------------- notifications
+    NotificationKind:
+      type: string
+      enum: [kyc_verified, kyc_rejected, kyc_pending, low_balance, payment_paid, topup_approved, topup_rejected, template_approved, template_rejected, webhook_failing, ticket_answered, line_request_updated, invitation, login_new_device]
+    Notification:
+      type: object
+      required: [id, kind, title, body, link, readAt, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: '#/components/schemas/NotificationKind' }
+        title: { type: string, description: Persian. }
+        body: { type: string, nullable: true }
+        link: { type: string, nullable: true, description: Portal path to open, e.g. /kyc. }
+        readAt: { type: string, format: date-time, nullable: true }
+        createdAt: { type: string, format: date-time }
+    NotificationPage:
+      type: object
+      required: [items, nextCursor, unread]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Notification' } }
+        nextCursor: { type: string, nullable: true }
+        unread: { type: integer }
+    NotificationReadRequest:
+      type: object
+      properties:
+        ids:
+          type: array
+          maxItems: 200
+          items: { type: string, format: uuid }
+    ChannelPreference:
+      type: object
+      required: [sms, email]
+      properties:
+        sms: { type: boolean }
+        email: { type: boolean }
+    NotificationPreferences:
+      type: object
+      required: [lowBalance, kyc, templates, webhooks, tickets, loginAlert, lowBalanceThreshold]
+      properties:
+        lowBalance: { $ref: '#/components/schemas/ChannelPreference' }
+        kyc: { $ref: '#/components/schemas/ChannelPreference' }
+        templates: { $ref: '#/components/schemas/ChannelPreference' }
+        webhooks: { $ref: '#/components/schemas/ChannelPreference' }
+        tickets: { $ref: '#/components/schemas/ChannelPreference' }
+        loginAlert: { $ref: '#/components/schemas/ChannelPreference' }
+        lowBalanceThreshold: { type: integer, format: int64, minimum: 0, description: Rial. }
+
+    # --------------------------------------------------------- dashboard
+    DayStats:
+      type: object
+      required: [sent, delivered, failed, pending, cost]
+      properties:
+        sent: { type: integer }
+        delivered: { type: integer }
+        failed: { type: integer }
+        pending: { type: integer }
+        cost: { $ref: '#/components/schemas/Rial' }
+    SeriesPoint:
+      type: object
+      required: [date, sent, delivered, cost]
+      properties:
+        date: { type: string, format: date, description: Tehran calendar day (Gregorian ISO). }
+        sent: { type: integer }
+        delivered: { type: integer }
+        cost: { $ref: '#/components/schemas/Rial' }
+    OperatorStats:
+      type: object
+      required: [operator, sent, delivered]
+      properties:
+        operator: { type: string, enum: [mci, irancell, rightel, mvno, unknown] }
+        sent: { type: integer }
+        delivered: { type: integer }
+    DashboardAlert:
+      type: string
+      enum: [kyc_required, kyc_checking, kyc_pending, kyc_rejected, low_balance, template_rejected, email_unverified, webhook_failing]
+    Dashboard:
+      type: object
+      required: [wallet, today, yesterday, series, byOperator, recentRequests, alerts]
+      properties:
+        wallet:
+          allOf: [{ $ref: '#/components/schemas/Wallet' }]
+          nullable: true
+        today: { $ref: '#/components/schemas/DayStats' }
+        yesterday: { $ref: '#/components/schemas/DayStats' }
+        series:
+          type: array
+          description: Last 30 Tehran days, oldest first.
+          items: { $ref: '#/components/schemas/SeriesPoint' }
+        byOperator:
+          type: array
+          description: Last 7 days.
+          items: { $ref: '#/components/schemas/OperatorStats' }
+        recentRequests:
+          type: array
+          maxItems: 5
+          items: { $ref: '#/components/schemas/MessageRequest' }
+        alerts:
+          type: array
+          items: { $ref: '#/components/schemas/DashboardAlert' }

@@ -15,7 +15,7 @@ import (
 // import app or the edge packages (see the package doc). Checking this
 // statically catches a violation before it turns into an import cycle on
 // the integration branch.
-var edgePackages = map[string]bool{"app": true, "adminapi": true, "publicapi": true}
+var edgePackages = map[string]bool{"app": true, "adminapi": true, "publicapi": true, "portalapi": true}
 
 const modulePath = "tekmapayamak/internal/"
 
@@ -51,7 +51,7 @@ func importViolations(root string) ([]string, error) {
 			if !edgePackages[targetTop] || targetTop == top {
 				continue
 			}
-			if targetTop == "app" && (top == "adminapi" || top == "publicapi") {
+			if targetTop == "app" && (top == "adminapi" || top == "publicapi" || top == "portalapi") {
 				continue // edge packages build their routers from *app.App
 			}
 			out = append(out, rel+" imports "+p)
@@ -67,7 +67,7 @@ func TestModuleImportBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, v := range got {
-		t.Errorf("%s: domain modules must not import internal/app, internal/adminapi or internal/publicapi, and app must not import the edge packages", v)
+		t.Errorf("%s: domain modules must not import internal/app, internal/adminapi, internal/publicapi or internal/portalapi, and app must not import the edge packages", v)
 	}
 }
 

@@ -8,9 +8,10 @@
 // contract.go.
 //
 // Import rule (enforced by imports_test.go): domain modules under
-// internal/ never import internal/app, internal/adminapi or
-// internal/publicapi. Only the edge packages (adminapi, publicapi) and
-// cmd/* import app, and app never imports them. Admin authorization helpers
+// internal/ never import internal/app, internal/adminapi,
+// internal/publicapi or internal/portalapi. Only the edge packages
+// (adminapi, publicapi, portalapi) and cmd/* import app, and app never
+// imports them. Admin authorization helpers
 // live in internal/iam (contract.go), Public API principal helpers in
 // internal/tenant (contract.go).
 //
@@ -306,6 +307,11 @@ func New(ctx context.Context, proc Process, cfg config.Config, log *slog.Logger)
 		{"pishgamrayan", a.wirePishgamRayan},
 		{"smpp", a.wireSMPP},
 		{"messaging", a.wireMessaging},
+		// Customer portal modules (portal session); they run after
+		// messaging, which notify and contacts send through.
+		{"customers", a.wireCustomers},
+		{"kyc", a.wireKYC},
+		{"contacts", a.wireContacts},
 	} {
 		if err := w.fn(ctx); err != nil {
 			a.Close()
