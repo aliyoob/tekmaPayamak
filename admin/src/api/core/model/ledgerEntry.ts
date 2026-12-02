@@ -13,9 +13,9 @@ export interface LedgerEntry {
   amount: number;
   kind: LedgerEntryKind;
   /**
-     * Idempotency ref, e.g. topup:<id>, message_request:<id>.
-     * @nullable
-     */
+   * Idempotency ref, e.g. topup:<id>, message_request:<id>.
+   * @nullable
+   */
   ref?: string | null;
   /** @nullable */
   memo?: string | null;

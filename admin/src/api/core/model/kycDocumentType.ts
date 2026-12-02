@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type KycDocumentType = typeof KycDocumentType[keyof typeof KycDocumentType];
-
+export type KycDocumentType = (typeof KycDocumentType)[keyof typeof KycDocumentType];
 
 export const KycDocumentType = {
   national_card: 'national_card',

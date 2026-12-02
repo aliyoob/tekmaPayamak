@@ -5,8 +5,8 @@
 
 export interface TemplateProviderRefUpdate {
   /**
-     * @minLength 1
-     * @maxLength 100
-     */
+   * @minLength 1
+   * @maxLength 100
+   */
   externalId: string;
 }

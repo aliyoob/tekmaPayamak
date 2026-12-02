@@ -13,7 +13,7 @@ import { getListTenantsQueryKey, useCreateTenant, useListTenants } from '@/api/c
 import type { KycStatus, Tenant, TenantStatus } from '@/api/core/model';
 import { Can, ErrorAlert, RequirePermission } from '@/components/common/feedback';
 import { PageHeader } from '@/components/common/page-header';
-import { DateTime, Mono, Phone, StatusBadge } from '@/components/common/values';
+import { DateTime, Phone, StatusBadge } from '@/components/common/values';
 import { CursorPager, DataTable, useCursorPagination } from '@/components/data-table/data-table';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -23,7 +23,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useUrlFilters } from '@/hooks/use-url-filters';
 import { applyFieldErrors } from '@/lib/errors';
-import { toEnglishDigits } from '@/lib/format';
+import { toEnglishDigits, toPersianDigits } from '@/lib/format';
 import { kycStatusLabel, kycStatusTone, optionsOf, tenantStatusLabel, tenantStatusTone, tenantTypeLabel } from '@/lib/labels';
 import { emptyTenantForm, formToCreate, TenantFormFields, tenantSchema, type TenantFormInput, type TenantFormValues } from './tenant-form';
 
@@ -39,7 +39,18 @@ const columns: ColumnDef<Tenant>[] = [
       </div>
     ),
   },
-  { header: 'شناسه / کد ملی', cell: ({ row }) => (row.original.nationalId ? <Mono>{row.original.nationalId}</Mono> : '—'), meta: { className: 'hidden md:table-cell' } },
+  {
+    header: 'شناسه / کد ملی',
+    cell: ({ row }) =>
+      row.original.nationalId ? (
+        <span dir="ltr" className="tabular-nums">
+          {toPersianDigits(row.original.nationalId)}
+        </span>
+      ) : (
+        '—'
+      ),
+    meta: { className: 'hidden xl:table-cell' },
+  },
   { header: 'موبایل رابط', cell: ({ row }) => <Phone value={row.original.contactMobile} />, meta: { className: 'hidden sm:table-cell' } },
   { header: 'وضعیت', cell: ({ row }) => <StatusBadge tone={tenantStatusTone[row.original.status]}>{tenantStatusLabel[row.original.status]}</StatusBadge> },
   { header: 'احراز هویت', cell: ({ row }) => <StatusBadge tone={kycStatusTone[row.original.kycStatus]}>{kycStatusLabel[row.original.kycStatus]}</StatusBadge> },
@@ -174,7 +185,14 @@ export function TenantsList() {
         emptyTitle="مشتری‌ای پیدا نشد"
         emptyDescription={debouncedQ || status || kycStatus ? 'فیلترها را تغییر دهید.' : 'هنوز مشتری‌ای ثبت نشده است.'}
         footer={
-          <CursorPager page={pager.page} hasPrev={pager.hasPrev} nextCursor={query.data?.nextCursor} onPrev={pager.prev} onNext={pager.next} isFetching={query.isFetching} />
+          <CursorPager
+            page={pager.page}
+            hasPrev={pager.hasPrev}
+            nextCursor={query.data?.nextCursor}
+            onPrev={pager.prev}
+            onNext={pager.next}
+            isFetching={query.isFetching}
+          />
         }
       />
       <CreateTenantDialog open={createOpen} onOpenChange={setCreateOpen} />

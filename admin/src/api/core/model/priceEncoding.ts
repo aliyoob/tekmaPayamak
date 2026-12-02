@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type PriceEncoding = typeof PriceEncoding[keyof typeof PriceEncoding];
-
+export type PriceEncoding = (typeof PriceEncoding)[keyof typeof PriceEncoding];
 
 export const PriceEncoding = {
   any: 'any',

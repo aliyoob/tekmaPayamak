@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type AuditLogActorType = typeof AuditLogActorType[keyof typeof AuditLogActorType];
-
+export type AuditLogActorType = (typeof AuditLogActorType)[keyof typeof AuditLogActorType];
 
 export const AuditLogActorType = {
   admin: 'admin',

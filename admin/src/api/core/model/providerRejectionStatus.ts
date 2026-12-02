@@ -7,8 +7,7 @@
  * The final MessageStatus values that mean the provider refused the
  * message (providers.Status IsRejection, without CANCELED).
  */
-export type ProviderRejectionStatus = typeof ProviderRejectionStatus[keyof typeof ProviderRejectionStatus];
-
+export type ProviderRejectionStatus = (typeof ProviderRejectionStatus)[keyof typeof ProviderRejectionStatus];
 
 export const ProviderRejectionStatus = {
   RejectedBlacklist: 'REJECTED_BLACKLIST',

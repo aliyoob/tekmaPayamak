@@ -6,8 +6,7 @@
 /**
  * Public API key scope (tenant.Scope).
  */
-export type ApiScope = typeof ApiScope[keyof typeof ApiScope];
-
+export type ApiScope = (typeof ApiScope)[keyof typeof ApiScope];
 
 export const ApiScope = {
   SMSSend: 'sms:send',

@@ -64,7 +64,14 @@ function PasswordStep({ onChallenge }: { onChallenge: (c: LoginChallenge) => voi
         </Field>
         <Field data-invalid={!!form.formState.errors.password}>
           <FieldLabel htmlFor={pwId}>رمز عبور</FieldLabel>
-          <Input id={pwId} type="password" dir="ltr" autoComplete="current-password" aria-invalid={!!form.formState.errors.password} {...form.register('password')} />
+          <Input
+            id={pwId}
+            type="password"
+            dir="ltr"
+            autoComplete="current-password"
+            aria-invalid={!!form.formState.errors.password}
+            {...form.register('password')}
+          />
           <FieldError errors={[form.formState.errors.password]} />
         </Field>
       </FieldGroup>
@@ -88,7 +95,12 @@ function DemoAccounts({ onPick }: { onPick: (identifier: string, password: strin
       <ul className="flex flex-wrap gap-1.5">
         {DEMO_ACCOUNTS.map((a) => (
           <li key={a.email}>
-            <Button type="button" variant="secondary" size="xs" onClick={() => onPick(a.email, a.email === 'new@tekma.dev' ? MOCK_TEMP_PASSWORD : MOCK_PASSWORD)}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              onClick={() => onPick(a.email, a.email === 'new@tekma.dev' ? MOCK_TEMP_PASSWORD : MOCK_PASSWORD)}
+            >
               {a.label}
             </Button>
           </li>
@@ -148,9 +160,7 @@ function CodeStep({
     <form onSubmit={submit} noValidate className="flex flex-col gap-5">
       {enrollment && (
         <div className="flex flex-col items-center gap-3 rounded-lg border bg-muted/30 p-4 text-center">
-          <p className="text-sm">
-            کد QR را با برنامه احراز هویت (Google Authenticator، Microsoft Authenticator یا مشابه) اسکن کنید.
-          </p>
+          <p className="text-sm">کد QR را با برنامه احراز هویت (Google Authenticator، Microsoft Authenticator یا مشابه) اسکن کنید.</p>
           <div className="rounded-lg bg-white p-3">
             <QRCodeSVG value={enrollment.otpauthUrl} size={176} level="M" title="کد QR فعال‌سازی تأیید دومرحله‌ای" />
           </div>
@@ -195,10 +205,7 @@ function EnrollStep({ challenge, onExpired, onBack }: { challenge: LoginChalleng
   const enroll = useEnrollTotp({ mutation: { meta: { inlineErrors: true } } });
   const { mutate } = enroll;
   useEffect(() => {
-    mutate(
-      { data: { challengeId: challenge.challengeId } },
-      { onError: (e) => isApiError(e) && e.code === 'challenge_expired' && onExpired() },
-    );
+    mutate({ data: { challengeId: challenge.challengeId } }, { onError: (e) => isApiError(e) && e.code === 'challenge_expired' && onExpired() });
   }, [challenge.challengeId, mutate, onExpired]);
 
   if (enroll.error) return <ErrorAlert error={enroll.error} onRetry={() => mutate({ data: { challengeId: challenge.challengeId } })} />;

@@ -11,9 +11,9 @@ export interface Tenant {
   name: string;
   type: TenantType;
   /**
-     * کد ملی (individual) or شناسه ملی (company).
-     * @nullable
-     */
+   * کد ملی (individual) or شناسه ملی (company).
+   * @nullable
+   */
   nationalId?: string | null;
   /** @nullable */
   contactName?: string | null;
@@ -24,37 +24,37 @@ export interface Tenant {
   status: TenantStatus;
   kycStatus: KycStatus;
   /**
-     * Reviewer note of the last KYC decision (the reason when rejected).
-     * @nullable
-     */
+   * Reviewer note of the last KYC decision (the reason when rejected).
+   * @nullable
+   */
   kycNote?: string | null;
   /** @nullable */
   kycReviewedAt?: string | null;
   /**
-     * Admin id.
-     * @nullable
-     */
+   * Admin id.
+   * @nullable
+   */
   kycReviewedBy?: string | null;
   /**
-     * null = the default price list.
-     * @nullable
-     */
+   * null = the default price list.
+   * @nullable
+   */
   priceListId?: string | null;
   /**
-     * Override; null = settings.defaultDailyMessageLimit.
-     * @nullable
-     */
+   * Override; null = settings.defaultDailyMessageLimit.
+   * @nullable
+   */
   dailyMessageLimit?: number | null;
   /**
-     * Override; null = settings.defaultMaxTps.
-     * @nullable
-     */
+   * Override; null = settings.defaultMaxTps.
+   * @nullable
+   */
   maxTps?: number | null;
   /**
-     * Refund messages that end UNDELIVERED, EXPIRED or UNKNOWN. false (the
-     * default, market practice) keeps them charged. Rejections, FAILED and
-     * CANCELED are always refunded.
-     */
+   * Refund messages that end UNDELIVERED, EXPIRED or UNKNOWN. false (the
+   * default, market practice) keeps them charged. Rejections, FAILED and
+   * CANCELED are always refunded.
+   */
   refundUndelivered: boolean;
   /** @nullable */
   note?: string | null;

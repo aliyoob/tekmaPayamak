@@ -6,9 +6,9 @@ import type { RoleName } from './roleName';
 
 export interface AdminCreate {
   /**
-     * @minLength 2
-     * @maxLength 100
-     */
+   * @minLength 2
+   * @maxLength 100
+   */
   name: string;
   email: string;
   mobile?: string;

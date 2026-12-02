@@ -6,9 +6,9 @@ import type { ApiScope } from './apiScope';
 
 export interface ApiKeyCreate {
   /**
-     * @minLength 1
-     * @maxLength 100
-     */
+   * @minLength 1
+   * @maxLength 100
+   */
   name: string;
   /** @minItems 1 */
   scopes: ApiScope[];

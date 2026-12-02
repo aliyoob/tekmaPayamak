@@ -12,16 +12,16 @@ export interface ProviderTestSendResult {
   /** Unified status after submit, e.g. SUBMITTED or REJECTED_SENDER. */
   status?: MessageStatus;
   /**
-     * Provider batch id.
-     * @nullable
-     */
+   * Provider batch id.
+   * @nullable
+   */
   batchRef?: string | null;
   /** @nullable */
   providerRef?: string | null;
   /**
-     * Provider-native response code.
-     * @nullable
-     */
+   * Provider-native response code.
+   * @nullable
+   */
   rawCode?: string | null;
   /** providers.Error.Class of the failure; absent when there was none. */
   errorClass?: ProviderErrorClass;

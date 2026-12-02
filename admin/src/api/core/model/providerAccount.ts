@@ -18,43 +18,43 @@ export interface ProviderAccount {
   hasSecret: boolean;
   config: ProviderConfig;
   /**
-     * null = default.
-     * @nullable
-     */
+   * null = default.
+   * @nullable
+   */
   maxQps?: number | null;
   /**
-     * null = default.
-     * @nullable
-     */
+   * null = default.
+   * @nullable
+   */
   maxConcurrency?: number | null;
   circuit?: CircuitState;
   /**
-     * When `circuit` entered its current state (provideraccounts.Record.CircuitChangedAt); null when routing never recorded a transition (the circuit is then `closed`).
-     * @nullable
-     */
+   * When `circuit` entered its current state (provideraccounts.Record.CircuitChangedAt); null when routing never recorded a transition (the circuit is then `closed`).
+   * @nullable
+   */
   circuitChangedAt: string | null;
   /**
-     * Latest connectivity/auth probe (the check action or a scheduled health probe; provideraccounts.Record.LastCheck); null when the account was never checked.
-     * @nullable
-     */
+   * Latest connectivity/auth probe (the check action or a scheduled health probe; provideraccounts.Record.LastCheck); null when the account was never checked.
+   * @nullable
+   */
   lastCheck: ProviderLastCheck | null;
   /**
-     * Rial, from the last balance sync.
-     * @nullable
-     */
+   * Rial, from the last balance sync.
+   * @nullable
+   */
   lastBalance?: number | null;
   /** @nullable */
   lastBalanceAt?: string | null;
   createdAt: string;
   /**
-     * Read-only, set by the server. Last change of the adapter
-     * configuration: config, secret (including
-     * setProviderAccountSecret) or status. The source of
-     * providers.Account.Version, so a change rebuilds the account's
-     * running adapters (for SMPP a re-bind). Never changed by name,
-     * maxQps or maxConcurrency edits or by runtime state (balance,
-     * check, circuit). Equal to createdAt until the first such change.
-     */
+   * Read-only, set by the server. Last change of the adapter
+   * configuration: config, secret (including
+   * setProviderAccountSecret) or status. The source of
+   * providers.Account.Version, so a change rebuilds the account's
+   * running adapters (for SMPP a re-bind). Never changed by name,
+   * maxQps or maxConcurrency edits or by runtime state (balance,
+   * check, circuit). Equal to createdAt until the first such change.
+   */
   configUpdatedAt: string;
   /** Last change of any field of the account, including runtime state (balance, check, circuit). Not the adapter version; see configUpdatedAt. */
   updatedAt: string;

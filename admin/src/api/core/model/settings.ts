@@ -10,20 +10,20 @@ import type { AdvertisingWindow } from './advertisingWindow';
 export interface Settings {
   advertisingWindow: AdvertisingWindow;
   /**
-     * Messages per Tehran day for tenants without an override.
-     * @minimum 1
-     */
+   * Messages per Tehran day for tenants without an override.
+   * @minimum 1
+   */
   defaultDailyMessageLimit: number;
   /**
-     * Messages per second for tenants without an override.
-     * @minimum 1
-     */
+   * Messages per second for tenants without an override.
+   * @minimum 1
+   */
   defaultMaxTps: number;
   /** Reject advertising-class messages containing a URL. */
   blockLinksOnAdvertising: boolean;
   /**
-     * Team mobiles (canonical 989XXXXXXXXX) that receive operational
-     * alerts; also the only allowed recipients of provider test sends.
-     */
+   * Team mobiles (canonical 989XXXXXXXXX) that receive operational
+   * alerts; also the only allowed recipients of provider test sends.
+   */
   alertMobiles: string[];
 }

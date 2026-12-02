@@ -8,8 +8,7 @@
  * messaging, DLR handling and every adapter (see
  * internal/providers/status.go for the transition table).
  */
-export type MessageStatus = typeof MessageStatus[keyof typeof MessageStatus];
-
+export type MessageStatus = (typeof MessageStatus)[keyof typeof MessageStatus];
 
 export const MessageStatus = {
   Accepted: 'ACCEPTED',

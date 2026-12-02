@@ -6,14 +6,18 @@ import { resetDb } from '@/mocks/db';
 import { setSession } from '@/mocks/http';
 import { server } from '@/mocks/server';
 
+import { mockRouter, navigationState } from './router';
+
 // next/navigation outside the App Router.
-const router = { push: vi.fn(), replace: vi.fn(), back: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() };
-vi.mock('next/navigation', () => ({
-  useRouter: () => router,
-  usePathname: () => '/',
-  useSearchParams: () => new URLSearchParams(),
-  useParams: () => ({}),
-}));
+vi.mock('next/navigation', async () => {
+  const nav = await import('./router');
+  return {
+    useRouter: () => nav.mockRouter,
+    usePathname: () => nav.navigationState.pathname,
+    useSearchParams: () => nav.navigationState.searchParams,
+    useParams: () => ({}),
+  };
+});
 
 // Radix and react-day-picker use these browser APIs that jsdom lacks.
 class ResizeObserverStub {
@@ -43,8 +47,8 @@ afterEach(() => {
   resetDb();
   setSession(null);
   setCsrfToken(null);
-  Object.values(router).forEach((fn) => fn.mockClear());
+  Object.values(mockRouter).forEach((fn) => fn.mockClear());
+  navigationState.pathname = '/';
+  navigationState.searchParams = new URLSearchParams();
 });
 afterAll(() => server.close());
-
-export { router as mockRouter };

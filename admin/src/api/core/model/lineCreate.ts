@@ -7,19 +7,19 @@ import type { LineType } from './lineType';
 
 export interface LineCreate {
   /**
-     * @minLength 3
-     * @maxLength 20
-     */
+   * @minLength 3
+   * @maxLength 20
+   */
   number: string;
   type: LineType;
   class: LineClass;
   /** @minItems 1 */
   providerAccountIds: string[];
   /**
-     * See Line.inbound. Omitted → `true` for an `sms` line, `false` for
-     * a `voice` line; `true` on a `voice` line → 422
-     * `validation_failed`.
-     */
+   * See Line.inbound. Omitted → `true` for an `sms` line, `false` for
+   * a `voice` line; `true` on a `voice` line → 422
+   * `validation_failed`.
+   */
   inbound?: boolean;
   expiresAt?: string;
   note?: string;

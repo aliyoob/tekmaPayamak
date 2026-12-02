@@ -3,17 +3,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { keepPreviousData, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
-import {
-  ActivityIcon,
-  CalendarClockIcon,
-  KeyRoundIcon,
-  PencilIcon,
-  PlusIcon,
-  PowerIcon,
-  RefreshCwIcon,
-  SendIcon,
-  ServerCogIcon,
-} from 'lucide-react';
+import { ActivityIcon, CalendarClockIcon, KeyRoundIcon, PencilIcon, PlusIcon, PowerIcon, RefreshCwIcon, SendIcon, ServerCogIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useId, useState, type ReactNode } from 'react';
@@ -198,7 +188,14 @@ function configRows(c: ProviderConfig): [string, ReactNode][] {
     case 'fake':
       return [
         ['تحویل خودکار', c.autoDeliver ? `بله، پس از ${c.autoDeliverAfter || '0s'}` : 'خیر'],
-        ['گیرنده‌های ردشونده', Object.keys(c.reject ?? {}).length ? Object.entries(c.reject ?? {}).map(([m, s]) => `${formatMobile(m)}: ${s}`).join('، ') : '—'],
+        [
+          'گیرنده‌های ردشونده',
+          Object.keys(c.reject ?? {}).length
+            ? Object.entries(c.reject ?? {})
+                .map(([m, s]) => `${formatMobile(m)}: ${s}`)
+                .join('، ')
+            : '—',
+        ],
         ['سقف گیرنده / بخش', `${formatNumber(c.maxRecipientsPerCall ?? 100)} / ${formatNumber(c.maxTotalParts ?? 100)}`],
       ];
   }
@@ -258,7 +255,10 @@ function TestSendForm({ account, onDone }: { account: ProviderAccount; onDone: (
       className="flex flex-col gap-4"
       onSubmit={form.handleSubmit((v) =>
         send.mutate(
-          { providerAccountId: account.id, data: { recipient: normalizeMobile(v.recipient)!, body: v.body, ...(v.sender.trim() ? { sender: v.sender.trim() } : {}) } },
+          {
+            providerAccountId: account.id,
+            data: { recipient: normalizeMobile(v.recipient)!, body: v.body, ...(v.sender.trim() ? { sender: v.sender.trim() } : {}) },
+          },
           { onSuccess: setResult },
         ),
       )}
@@ -399,7 +399,12 @@ function BalanceChart({ accountId }: { accountId: string }) {
   const last = pts[pts.length - 1]!;
   return (
     <figure className="flex flex-col gap-2">
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-40 w-full" role="img" aria-label={`نمودار اعتبار؛ کمینه ${formatToman(min)}، بیشینه ${formatToman(max)}، آخرین ${formatToman(last.balance)}`}>
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className="h-40 w-full"
+        role="img"
+        aria-label={`نمودار اعتبار؛ کمینه ${formatToman(min)}، بیشینه ${formatToman(max)}، آخرین ${formatToman(last.balance)}`}
+      >
         <path d={`${line} L${x(pts.length - 1)},${H} L${x(0)},${H} Z`} className="fill-primary/10" />
         <path d={line} className="fill-none stroke-primary" strokeWidth={2} vectorEffect="non-scaling-stroke" />
       </svg>
@@ -416,7 +421,10 @@ function BalanceChart({ accountId }: { accountId: string }) {
 }
 
 const costSchema = z.object({
-  effectiveFrom: z.string().nullable().refine((v) => !v || new Date(v).getTime() >= Date.now() - 60_000, 'تاریخ گذشته مجاز نیست.'),
+  effectiveFrom: z
+    .string()
+    .nullable()
+    .refine((v) => !v || new Date(v).getTime() >= Date.now() - 60_000, 'تاریخ گذشته مجاز نیست.'),
   note: z.string().max(1000),
   rows: itemRowsSchema,
 });
@@ -425,7 +433,10 @@ type CostValues = z.output<typeof costSchema>;
 
 function CostVersionForm({ accountId, base, onDone }: { accountId: string; base?: { items: Parameters<typeof fromCostItems>[0] }; onDone: () => void }) {
   const queryClient = useQueryClient();
-  const form = useForm<CostInput, unknown, CostValues>({ resolver: zodResolver(costSchema), defaultValues: { effectiveFrom: null, note: '', rows: base ? fromCostItems(base.items) : [newRow()] } });
+  const form = useForm<CostInput, unknown, CostValues>({
+    resolver: zodResolver(costSchema),
+    defaultValues: { effectiveFrom: null, note: '', rows: base ? fromCostItems(base.items) : [newRow()] },
+  });
   const create = useCreateProviderCostVersion({ mutation: { meta: { inlineErrors: true } } });
   const p = useId();
   const e = form.formState.errors;
@@ -435,7 +446,14 @@ function CostVersionForm({ accountId, base, onDone }: { accountId: string; base?
       className="flex flex-col gap-4"
       onSubmit={form.handleSubmit((v) =>
         create.mutate(
-          { providerAccountId: accountId, data: { items: toCostItems(v.rows), ...(v.effectiveFrom ? { effectiveFrom: v.effectiveFrom } : {}), ...(v.note.trim() ? { note: v.note.trim() } : {}) } },
+          {
+            providerAccountId: accountId,
+            data: {
+              items: toCostItems(v.rows),
+              ...(v.effectiveFrom ? { effectiveFrom: v.effectiveFrom } : {}),
+              ...(v.note.trim() ? { note: v.note.trim() } : {}),
+            },
+          },
           {
             onSuccess: () => {
               void queryClient.invalidateQueries({ queryKey: getListProviderCostVersionsQueryKey(accountId) });

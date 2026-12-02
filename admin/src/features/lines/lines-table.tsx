@@ -67,11 +67,17 @@ export function LinesTable({ fixedFilters = {}, filters = {} }: { fixedFilters?:
             <TooltipContent>پیام‌های دریافتی (و لغو۱۱) جمع‌آوری می‌شوند</TooltipContent>
           </Tooltip>
         ) : (
-          <span className="text-muted-foreground" aria-label="دریافت پیام غیرفعال">—</span>
+          <span className="text-muted-foreground" aria-label="دریافت پیام غیرفعال">
+            —
+          </span>
         ),
       meta: { className: 'hidden sm:table-cell' },
     },
-    { header: 'ارائه‌دهنده‌ها', cell: ({ row }) => <ProviderAccountNames ids={row.original.providerAccountIds} />, meta: { className: 'hidden lg:table-cell' } },
+    {
+      header: 'ارائه‌دهنده‌ها',
+      cell: ({ row }) => <ProviderAccountNames ids={row.original.providerAccountIds} />,
+      meta: { className: 'hidden lg:table-cell' },
+    },
     { header: 'انقضا', cell: ({ row }) => <DateTime value={row.original.expiresAt} dateOnly />, meta: { className: 'hidden md:table-cell' } },
     {
       id: 'actions',
@@ -109,7 +115,16 @@ export function LinesTable({ fixedFilters = {}, filters = {} }: { fixedFilters?:
         onRetry={() => void query.refetch()}
         getRowId={(l) => l.id}
         emptyTitle={fixedFilters.tenantId ? 'خطی به این مشتری اختصاص ندارد' : 'خطی پیدا نشد'}
-        footer={<CursorPager page={pager.page} hasPrev={pager.hasPrev} nextCursor={query.data?.nextCursor} onPrev={pager.prev} onNext={pager.next} isFetching={query.isFetching} />}
+        footer={
+          <CursorPager
+            page={pager.page}
+            hasPrev={pager.hasPrev}
+            nextCursor={query.data?.nextCursor}
+            onPrev={pager.prev}
+            onNext={pager.next}
+            isFetching={query.isFetching}
+          />
+        }
       />
       <Dialog open={!!dialog} onOpenChange={(o) => !o && setDialog(null)}>
         <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-xl">
@@ -130,7 +145,17 @@ export function LinesTable({ fixedFilters = {}, filters = {} }: { fixedFilters?:
   );
 }
 
-function FilterSelect<T extends string>({ label, value, onChange, labels }: { label: string; value: string; onChange: (v: string) => void; labels: Record<T, string> }) {
+function FilterSelect<T extends string>({
+  label,
+  value,
+  onChange,
+  labels,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  labels: Record<T, string>;
+}) {
   return (
     <Select value={value || 'all'} onValueChange={(v) => onChange(v === 'all' ? '' : v)}>
       <SelectTrigger className="sm:w-40" aria-label={label}>

@@ -9,8 +9,7 @@
  * internal/iam together). Operations in messaging.yaml use these values
  * in their `x-permission`.
  */
-export type Permission = typeof Permission[keyof typeof Permission];
-
+export type Permission = (typeof Permission)[keyof typeof Permission];
 
 export const Permission = {
   TenantsRead: 'tenants.read',

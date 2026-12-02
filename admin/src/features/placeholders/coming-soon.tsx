@@ -1,3 +1,5 @@
+'use client';
+
 import { ConstructionIcon } from 'lucide-react';
 import type { Permission } from '@/api/core/model';
 import { EmptyState, RequirePermission } from '@/components/common/feedback';

@@ -10,9 +10,9 @@ import type { RoleName } from './roleName';
  */
 export interface AdminUpdate {
   /**
-     * @minLength 2
-     * @maxLength 100
-     */
+   * @minLength 2
+   * @maxLength 100
+   */
   name?: string;
   /** @nullable */
   mobile?: string | null;

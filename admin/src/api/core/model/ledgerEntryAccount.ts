@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type LedgerEntryAccount = typeof LedgerEntryAccount[keyof typeof LedgerEntryAccount];
-
+export type LedgerEntryAccount = (typeof LedgerEntryAccount)[keyof typeof LedgerEntryAccount];
 
 export const LedgerEntryAccount = {
   available: 'available',

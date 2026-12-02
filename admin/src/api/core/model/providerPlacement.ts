@@ -6,8 +6,7 @@
 /**
  * `any_process` = built in api and worker; `gateway` = built only in cmd/smpp-gateway (no check/test-send/sync from the Admin API).
  */
-export type ProviderPlacement = typeof ProviderPlacement[keyof typeof ProviderPlacement];
-
+export type ProviderPlacement = (typeof ProviderPlacement)[keyof typeof ProviderPlacement];
 
 export const ProviderPlacement = {
   any_process: 'any_process',

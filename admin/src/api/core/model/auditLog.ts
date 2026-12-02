@@ -18,14 +18,14 @@ export interface AuditLog {
   /** @nullable */
   entityId?: string | null;
   /**
-     * Secrets redacted.
-     * @nullable
-     */
+   * Secrets redacted.
+   * @nullable
+   */
   before?: AuditLogBefore;
   /**
-     * Secrets redacted.
-     * @nullable
-     */
+   * Secrets redacted.
+   * @nullable
+   */
   after?: AuditLogAfter;
   /** @nullable */
   ip?: string | null;

@@ -138,7 +138,13 @@ function TopupForm({ tenantId, onDone }: { tenantId?: string; onDone: () => void
             </FormField>
           )}
         />
-        <FormField label="شماره پیگیری بانکی" htmlFor={ids.ref} error={e.reference} description="برای هر روش، تکراری پذیرفته نمی‌شود." className="sm:col-span-2">
+        <FormField
+          label="شماره پیگیری بانکی"
+          htmlFor={ids.ref}
+          error={e.reference}
+          description="برای هر روش، تکراری پذیرفته نمی‌شود."
+          className="sm:col-span-2"
+        >
           <Input id={ids.ref} dir="ltr" maxLength={64} aria-invalid={!!e.reference} {...form.register('reference')} />
         </FormField>
         <FormField label="رسید (اختیاری)" htmlFor={ids.file} description="JPEG، PNG یا PDF تا ۱۰ مگابایت" className="sm:col-span-2">

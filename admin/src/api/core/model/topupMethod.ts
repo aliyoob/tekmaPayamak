@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type TopupMethod = typeof TopupMethod[keyof typeof TopupMethod];
-
+export type TopupMethod = (typeof TopupMethod)[keyof typeof TopupMethod];
 
 export const TopupMethod = {
   bank_transfer: 'bank_transfer',

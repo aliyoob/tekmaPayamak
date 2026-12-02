@@ -25,7 +25,11 @@ export function ProviderAccountNames({ ids }: { ids: string[] }) {
       {ids.map((id, i) => (
         <span key={id}>
           {i > 0 && <span className="text-muted-foreground"> ← </span>}
-          {map.get(id)?.name ?? <span dir="ltr" className="font-mono text-xs">{shortId(id)}</span>}
+          {map.get(id)?.name ?? (
+            <span dir="ltr" className="font-mono text-xs">
+              {shortId(id)}
+            </span>
+          )}
         </span>
       ))}
     </span>
@@ -71,7 +75,14 @@ export function ProviderAccountsOrderSelect({ value, onChange, idPrefix }: { val
                 <Button type="button" variant="ghost" size="icon-xs" aria-label={`بالاتر بردن ${a.name}`} disabled={idx === 0} onClick={() => move(a.id, -1)}>
                   <ArrowUpIcon />
                 </Button>
-                <Button type="button" variant="ghost" size="icon-xs" aria-label={`پایین‌تر بردن ${a.name}`} disabled={idx === value.length - 1} onClick={() => move(a.id, 1)}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={`پایین‌تر بردن ${a.name}`}
+                  disabled={idx === value.length - 1}
+                  onClick={() => move(a.id, 1)}
+                >
                   <ArrowDownIcon />
                 </Button>
               </div>

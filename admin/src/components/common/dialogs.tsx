@@ -51,7 +51,11 @@ export function ConfirmDialog({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
-          {description && <AlertDialogDescription asChild><div>{description}</div></AlertDialogDescription>}
+          {description && (
+            <AlertDialogDescription asChild>
+              <div>{description}</div>
+            </AlertDialogDescription>
+          )}
         </AlertDialogHeader>
         {error ? <ErrorAlert error={error} /> : null}
         <AlertDialogFooter>
@@ -118,7 +122,16 @@ interface DecisionBodyProps {
   warning?: ReactNode;
 }
 
-function DecisionBody({ initialDecision = 'approve', pending, error, onSubmit, onCancel, approveLabel = 'تأیید', rejectLabel = 'رد', warning }: DecisionBodyProps) {
+function DecisionBody({
+  initialDecision = 'approve',
+  pending,
+  error,
+  onSubmit,
+  onCancel,
+  approveLabel = 'تأیید',
+  rejectLabel = 'رد',
+  warning,
+}: DecisionBodyProps) {
   const [decision, setDecision] = useState<Decision>(initialDecision);
   const [note, setNote] = useState('');
   const [touched, setTouched] = useState(false);
@@ -139,10 +152,7 @@ function DecisionBody({ initialDecision = 'approve', pending, error, onSubmit, o
       {warning}
       <div role="radiogroup" aria-label="تصمیم" className="grid grid-cols-2 gap-2">
         {(['approve', 'reject'] as const).map((d) => (
-          <Label
-            key={d}
-            className="flex cursor-pointer items-center gap-2 rounded-lg border p-3 has-[:checked]:border-primary has-[:checked]:bg-primary/5"
-          >
+          <Label key={d} className="flex cursor-pointer items-center gap-2 rounded-lg border p-3 has-[:checked]:border-primary has-[:checked]:bg-primary/5">
             <input type="radio" name="decision" value={d} checked={decision === d} onChange={() => setDecision(d)} className="accent-[var(--primary)]" />
             {d === 'approve' ? <CheckIcon className="size-4 text-success" /> : <XIcon className="size-4 text-destructive" />}
             {d === 'approve' ? approveLabel : rejectLabel}

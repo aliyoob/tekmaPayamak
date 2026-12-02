@@ -11,26 +11,26 @@ export interface ProviderCheck {
   /** Round-trip time of the check. */
   latencyMs: number;
   /**
-     * Provider error code, e.g. pishgam.66.
-     * @nullable
-     */
+   * Provider error code, e.g. pishgam.66.
+   * @nullable
+   */
   errorCode?: string | null;
   /**
-     * Human-readable error.
-     * @nullable
-     */
+   * Human-readable error.
+   * @nullable
+   */
   error?: string | null;
   /**
-     * Our public IP as the provider sees it (PishgamRayan GetIp); compare
-     * with the IP whitelisted at the provider. null when the adapter
-     * cannot report it.
-     * @nullable
-     */
+   * Our public IP as the provider sees it (PishgamRayan GetIp); compare
+   * with the IP whitelisted at the provider. null when the adapter
+   * cannot report it.
+   * @nullable
+   */
   egressIp?: string | null;
   /**
-     * Rial; null when unsupported.
-     * @nullable
-     */
+   * Rial; null when unsupported.
+   * @nullable
+   */
   balance?: number | null;
   /** Lines registered upstream; empty when unsupported. */
   lines?: ProviderLine[];

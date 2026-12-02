@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type Decision = typeof Decision[keyof typeof Decision];
-
+export type Decision = (typeof Decision)[keyof typeof Decision];
 
 export const Decision = {
   approve: 'approve',

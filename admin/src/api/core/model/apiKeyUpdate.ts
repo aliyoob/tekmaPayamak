@@ -9,17 +9,17 @@ import type { ApiScope } from './apiScope';
  */
 export interface ApiKeyUpdate {
   /**
-     * @minLength 1
-     * @maxLength 100
-     */
+   * @minLength 1
+   * @maxLength 100
+   */
   name?: string;
   /** @minItems 1 */
   scopes?: ApiScope[];
   /** Replaces the list; empty = any IP. */
   allowedIps?: string[];
   /**
-     * null = never expires.
-     * @nullable
-     */
+   * null = never expires.
+   * @nullable
+   */
   expiresAt?: string | null;
 }

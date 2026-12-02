@@ -7,16 +7,16 @@ import type { TopupMethod } from './topupMethod';
 export interface TopupCreate {
   tenantId: string;
   /**
-     * Rial.
-     * @minimum 1
-     * @maximum 1000000000000
-     */
+   * Rial.
+   * @minimum 1
+   * @maximum 1000000000000
+   */
   amount: number;
   method: TopupMethod;
   /**
-     * Required for bank_transfer and pos.
-     * @maxLength 64
-     */
+   * Required for bank_transfer and pos.
+   * @maxLength 64
+   */
   reference?: string;
   /** From uploadTopupReceipt. */
   receiptFileId?: string;

@@ -43,7 +43,23 @@ type AccountValues = z.infer<typeof accountSchema>;
 type Ctl = Control<AccountValues>;
 type Errs = FieldErrors<AccountValues>;
 
-function IntField({ control, name, label, error, description, id, placeholder }: { control: Ctl; name: string; label: string; error?: { message?: string }; description?: string; id: string; placeholder?: string }) {
+function IntField({
+  control,
+  name,
+  label,
+  error,
+  description,
+  id,
+  placeholder,
+}: {
+  control: Ctl;
+  name: string;
+  label: string;
+  error?: { message?: string };
+  description?: string;
+  id: string;
+  placeholder?: string;
+}) {
   return (
     <Controller
       control={control}
@@ -51,7 +67,14 @@ function IntField({ control, name, label, error, description, id, placeholder }:
       name={name as any}
       render={({ field }) => (
         <FormField label={label} htmlFor={id} error={error} description={description}>
-          <IntegerInput id={id} value={field.value as number | null} onChange={field.onChange} onBlur={field.onBlur} invalid={!!error} placeholder={placeholder} />
+          <IntegerInput
+            id={id}
+            value={field.value as number | null}
+            onChange={field.onChange}
+            onBlur={field.onBlur}
+            invalid={!!error}
+            placeholder={placeholder}
+          />
         </FormField>
       )}
     />
@@ -71,7 +94,14 @@ function PishgamFields({ register, control, errors, p }: { register: UseFormRegi
       >
         <Input id={`${p}-url`} dir="ltr" placeholder={OFFICIAL_PISHGAM_URL} aria-invalid={!!e?.baseUrl} {...register('config.baseUrl')} />
       </FormField>
-      <IntField control={control} name="config.timeoutSeconds" id={`${p}-to`} label="مهلت هر درخواست (ثانیه)" error={e?.timeoutSeconds} description="۱ تا ۶۰؛ پیش‌فرض ۳۰. سقف سرور (PROVIDER_HTTP_TIMEOUT) هم اعمال می‌شود." />
+      <IntField
+        control={control}
+        name="config.timeoutSeconds"
+        id={`${p}-to`}
+        label="مهلت هر درخواست (ثانیه)"
+        error={e?.timeoutSeconds}
+        description="۱ تا ۶۰؛ پیش‌فرض ۳۰. سقف سرور (PROVIDER_HTTP_TIMEOUT) هم اعمال می‌شود."
+      />
     </>
   );
 }
@@ -164,7 +194,13 @@ function FakeFields({ register, control, errors, p }: { register: UseFormRegiste
         control={control}
         name="config.autoDeliver"
         render={({ field }) => (
-          <FormField label="تحویل خودکار" htmlFor={`${p}-ad`} orientation="horizontal" className="rounded-lg border p-3" description="پس از مهلت زیر، وضعیت DELIVERED گزارش می‌شود.">
+          <FormField
+            label="تحویل خودکار"
+            htmlFor={`${p}-ad`}
+            orientation="horizontal"
+            className="rounded-lg border p-3"
+            description="پس از مهلت زیر، وضعیت DELIVERED گزارش می‌شود."
+          >
             <Switch id={`${p}-ad`} checked={field.value as boolean} onCheckedChange={field.onChange} />
           </FormField>
         )}
@@ -172,9 +208,30 @@ function FakeFields({ register, control, errors, p }: { register: UseFormRegiste
       <FormField label="مهلت تحویل" htmlFor={`${p}-ada`} error={e?.autoDeliverAfter} description="مدت Go، مثلاً 10s یا 1m30s">
         <Input id={`${p}-ada`} dir="ltr" {...register('config.autoDeliverAfter')} />
       </FormField>
-      <IntField control={control} name="config.maxRecipientsPerCall" id={`${p}-mr`} label="حداکثر گیرنده در هر فراخوانی" error={e?.maxRecipientsPerCall} description="۰ = نامحدود" />
-      <IntField control={control} name="config.maxTotalParts" id={`${p}-mp`} label="حداکثر بخش در هر فراخوانی" error={e?.maxTotalParts} description="۰ = نامحدود" />
-      <IntField control={control} name="config.inboundPageSize" id={`${p}-ip`} label="اندازه صفحه پیام دریافتی" error={e?.inboundPageSize} description="۰ = نامحدود" />
+      <IntField
+        control={control}
+        name="config.maxRecipientsPerCall"
+        id={`${p}-mr`}
+        label="حداکثر گیرنده در هر فراخوانی"
+        error={e?.maxRecipientsPerCall}
+        description="۰ = نامحدود"
+      />
+      <IntField
+        control={control}
+        name="config.maxTotalParts"
+        id={`${p}-mp`}
+        label="حداکثر بخش در هر فراخوانی"
+        error={e?.maxTotalParts}
+        description="۰ = نامحدود"
+      />
+      <IntField
+        control={control}
+        name="config.inboundPageSize"
+        id={`${p}-ip`}
+        label="اندازه صفحه پیام دریافتی"
+        error={e?.inboundPageSize}
+        description="۰ = نامحدود"
+      />
       <FieldSet className="sm:col-span-2">
         <FieldLegend variant="label">گیرنده‌هایی که رد می‌شوند</FieldLegend>
         <ul className="flex flex-col gap-2">
@@ -237,6 +294,8 @@ export function ProviderAccountForm({ account, onDone }: { account?: ProviderAcc
   const [unmatched, setUnmatched] = useState<ReturnType<typeof applyFieldErrors>>([]);
   const p = useId();
   const e = form.formState.errors;
+  // Read during render: react-hook-form only tracks dirtyFields once subscribed (PATCH sends only these).
+  const { dirtyFields } = form.formState;
   const kind = useWatch({ control: form.control, name: 'config.kind' });
   const placement = kinds.data?.items.find((k) => k.kind === kind)?.placement;
 
@@ -256,7 +315,7 @@ export function ProviderAccountForm({ account, onDone }: { account?: ProviderAcc
   const submit = form.handleSubmit((v) => {
     const config = formToConfig(v.config);
     if (account) {
-      const dirty = form.formState.dirtyFields;
+      const dirty = dirtyFields;
       const patch: ProviderAccountUpdate = {};
       if (dirty.name) patch.name = v.name.trim();
       if (dirty.maxQps) patch.maxQps = v.maxQps;
@@ -309,11 +368,7 @@ export function ProviderAccountForm({ account, onDone }: { account?: ProviderAcc
     <form onSubmit={submit} noValidate className="flex flex-col gap-4">
       <FieldGroup className="grid gap-4 sm:grid-cols-2">
         <FormField label="نوع ارائه‌دهنده" htmlFor={`${p}-kind`} description={placement ? `ساخته می‌شود: ${providerPlacementLabel[placement]}` : undefined}>
-          <Select
-            value={kind}
-            disabled={!!account}
-            onValueChange={(k) => form.setValue('config', emptyConfig(k as ProviderKind), { shouldDirty: true })}
-          >
+          <Select value={kind} disabled={!!account} onValueChange={(k) => form.setValue('config', emptyConfig(k as ProviderKind), { shouldDirty: true })}>
             <SelectTrigger id={`${p}-kind`} className="w-full">
               <SelectValue />
             </SelectTrigger>
@@ -348,7 +403,14 @@ export function ProviderAccountForm({ account, onDone }: { account?: ProviderAcc
           <Input id={`${p}-secret`} type="password" dir="ltr" autoComplete="new-password" aria-invalid={!!e.secret} {...form.register('secret')} />
         </FormField>
         <IntField control={form.control} name="maxQps" id={`${p}-qps`} label="حداکثر درخواست در ثانیه" error={e.maxQps} description="خالی = پیش‌فرض" />
-        <IntField control={form.control} name="maxConcurrency" id={`${p}-conc`} label="حداکثر درخواست هم‌زمان" error={e.maxConcurrency} description="خالی = پیش‌فرض" />
+        <IntField
+          control={form.control}
+          name="maxConcurrency"
+          id={`${p}-conc`}
+          label="حداکثر درخواست هم‌زمان"
+          error={e.maxConcurrency}
+          description="خالی = پیش‌فرض"
+        />
       </FieldGroup>
       {mutation.error && !isApiError(mutation.error) ? <ErrorAlert error={mutation.error} /> : null}
       {mutation.error && isApiError(mutation.error) && !['secret_required_on_endpoint_change', 'base_url_not_allowed'].includes(mutation.error.code) ? (

@@ -11,8 +11,7 @@
  * template on this account; `capability` = an operation this account
  * cannot perform; `account` = the whole upstream account.
  */
-export type ProviderErrorScope = typeof ProviderErrorScope[keyof typeof ProviderErrorScope];
-
+export type ProviderErrorScope = (typeof ProviderErrorScope)[keyof typeof ProviderErrorScope];
 
 export const ProviderErrorScope = {
   request: 'request',

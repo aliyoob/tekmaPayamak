@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type ProviderConfigPishgamWSKind = typeof ProviderConfigPishgamWSKind[keyof typeof ProviderConfigPishgamWSKind];
-
+export type ProviderConfigPishgamWSKind = (typeof ProviderConfigPishgamWSKind)[keyof typeof ProviderConfigPishgamWSKind];
 
 export const ProviderConfigPishgamWSKind = {
   pishgamrayan_ws: 'pishgamrayan_ws',

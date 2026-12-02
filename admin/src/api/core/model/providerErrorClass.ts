@@ -6,8 +6,7 @@
 /**
  * providers.ErrorClass.
  */
-export type ProviderErrorClass = typeof ProviderErrorClass[keyof typeof ProviderErrorClass];
-
+export type ProviderErrorClass = (typeof ProviderErrorClass)[keyof typeof ProviderErrorClass];
 
 export const ProviderErrorClass = {
   permanent: 'permanent',

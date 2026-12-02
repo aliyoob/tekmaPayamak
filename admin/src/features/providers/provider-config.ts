@@ -25,7 +25,10 @@ export const configFormSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('smpp'),
     host: z.string().trim().min(1, 'میزبان را وارد کنید.').max(253),
-    port: optInt(1, 65535),
+    // Required in core.yaml (default 2775); superRefine keeps the form type `number | null`.
+    port: optInt(1, 65535).superRefine((v, ctx) => {
+      if (v === null) ctx.addIssue({ code: 'custom', message: 'پورت را وارد کنید.' });
+    }),
     systemId: z.string().trim().min(1, 'system_id را وارد کنید.').max(15, 'حداکثر ۱۵ نویسه.'),
     systemType: z.string().max(12, 'حداکثر ۱۲ نویسه.'),
     bindType: z.enum(['trx', 'tx_rx']),

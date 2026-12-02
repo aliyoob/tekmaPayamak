@@ -6,8 +6,7 @@
 /**
  * `locked` = temporarily locked after failed logins; set `active` to unlock.
  */
-export type AdminStatus = typeof AdminStatus[keyof typeof AdminStatus];
-
+export type AdminStatus = (typeof AdminStatus)[keyof typeof AdminStatus];
 
 export const AdminStatus = {
   active: 'active',

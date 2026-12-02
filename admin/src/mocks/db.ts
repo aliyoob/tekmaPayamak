@@ -166,8 +166,26 @@ function seed(): MockDb {
     [resellerList, 0.78],
   ] as const) {
     priceVersions.push(
-      { id: faker.string.uuid(), priceListId: list.id, version: 1, effectiveFrom: list.createdAt, items: baseItems(factor * 0.9), note: 'نسخه اولیه', createdBy: financeAdmin.id, createdAt: list.createdAt },
-      { id: faker.string.uuid(), priceListId: list.id, version: 2, effectiveFrom: past(60, 40), items: baseItems(factor), note: 'افزایش تعرفه اپراتورها', createdBy: financeAdmin.id, createdAt: past(70, 61) },
+      {
+        id: faker.string.uuid(),
+        priceListId: list.id,
+        version: 1,
+        effectiveFrom: list.createdAt,
+        items: baseItems(factor * 0.9),
+        note: 'نسخه اولیه',
+        createdBy: financeAdmin.id,
+        createdAt: list.createdAt,
+      },
+      {
+        id: faker.string.uuid(),
+        priceListId: list.id,
+        version: 2,
+        effectiveFrom: past(60, 40),
+        items: baseItems(factor),
+        note: 'افزایش تعرفه اپراتورها',
+        createdBy: financeAdmin.id,
+        createdAt: past(70, 61),
+      },
     );
   }
   priceVersions.push({
@@ -182,8 +200,26 @@ function seed(): MockDb {
   });
 
   const taxRates: TaxRate[] = [
-    { id: faker.string.uuid(), effectiveFrom: past(700, 600), vatBasisPoints: 900, levyPerPart: 30, current: false, note: 'قانون بودجه ۱۴۰۳', createdBy: financeAdmin.id, createdAt: past(700, 650) },
-    { id: faker.string.uuid(), effectiveFrom: past(300, 250), vatBasisPoints: 1000, levyPerPart: 40, current: true, note: 'قانون بودجه ۱۴۰۴', createdBy: financeAdmin.id, createdAt: past(320, 301) },
+    {
+      id: faker.string.uuid(),
+      effectiveFrom: past(700, 600),
+      vatBasisPoints: 900,
+      levyPerPart: 30,
+      current: false,
+      note: 'قانون بودجه ۱۴۰۳',
+      createdBy: financeAdmin.id,
+      createdAt: past(700, 650),
+    },
+    {
+      id: faker.string.uuid(),
+      effectiveFrom: past(300, 250),
+      vatBasisPoints: 1000,
+      levyPerPart: 40,
+      current: true,
+      note: 'قانون بودجه ۱۴۰۴',
+      createdBy: financeAdmin.id,
+      createdAt: past(320, 301),
+    },
   ];
 
   // --------------------------------------------------- provider accounts
@@ -228,13 +264,38 @@ function seed(): MockDb {
   const smppMci = pa({
     name: 'SMPP همراه اول',
     kind: 'smpp',
-    config: { kind: 'smpp', host: 'smsc.example.ir', port: 2775, systemId: 'tekma01', systemType: '', bindType: 'trx', binds: 2, tps: 100, windowSize: 10, enquireLinkSeconds: 30, sourceTon: 5, sourceNpi: 0, destTon: 1, destNpi: 1, concatMode: 'udh8', egressNote: 'VPN سایت به سایت، IP خروجی 185.112.36.20' },
+    config: {
+      kind: 'smpp',
+      host: 'smsc.example.ir',
+      port: 2775,
+      systemId: 'tekma01',
+      systemType: '',
+      bindType: 'trx',
+      binds: 2,
+      tps: 100,
+      windowSize: 10,
+      enquireLinkSeconds: 30,
+      sourceTon: 5,
+      sourceNpi: 0,
+      destTon: 1,
+      destNpi: 1,
+      concatMode: 'udh8',
+      egressNote: 'VPN سایت به سایت، IP خروجی 185.112.36.20',
+    },
     status: 'disabled',
   });
   const fakeAcc = pa({
     name: 'شبیه‌ساز توسعه',
     kind: 'fake',
-    config: { kind: 'fake', autoDeliver: true, autoDeliverAfter: '5s', reject: { '989120000000': 'REJECTED_BLACKLIST' }, maxRecipientsPerCall: 100, maxTotalParts: 100, inboundPageSize: 100 },
+    config: {
+      kind: 'fake',
+      autoDeliver: true,
+      autoDeliverAfter: '5s',
+      reject: { '989120000000': 'REJECTED_BLACKLIST' },
+      maxRecipientsPerCall: 100,
+      maxTotalParts: 100,
+      inboundPageSize: 100,
+    },
     hasSecret: false,
   });
   const providerAccounts = [pishgamMain, pishgamSmart, smppMci, fakeAcc];
@@ -271,12 +332,15 @@ function seed(): MockDb {
       { weight: 3, value: 'company' as const },
       { weight: 2, value: 'individual' as const },
     ]);
-    const kycStatus = i < 3 ? 'pending' : faker.helpers.weightedArrayElement([
-      { weight: 6, value: 'verified' as const },
-      { weight: 2, value: 'pending' as const },
-      { weight: 2, value: 'not_submitted' as const },
-      { weight: 1, value: 'rejected' as const },
-    ]);
+    const kycStatus =
+      i < 3
+        ? 'pending'
+        : faker.helpers.weightedArrayElement([
+            { weight: 6, value: 'verified' as const },
+            { weight: 2, value: 'pending' as const },
+            { weight: 2, value: 'not_submitted' as const },
+            { weight: 1, value: 'rejected' as const },
+          ]);
     const status =
       kycStatus === 'verified'
         ? faker.helpers.weightedArrayElement([
@@ -316,7 +380,8 @@ function seed(): MockDb {
   const kycDocuments: KycDocument[] = [];
   for (const t of tenants) {
     if (t.kycStatus === 'not_submitted') continue;
-    const types = t.type === 'company' ? (['official_gazette', 'company_registration', 'national_card'] as const) : (['national_card', 'birth_certificate'] as const);
+    const types =
+      t.type === 'company' ? (['official_gazette', 'company_registration', 'national_card'] as const) : (['national_card', 'birth_certificate'] as const);
     for (const type of types) {
       const contentType = faker.helpers.arrayElement(['image/jpeg', 'image/png', 'application/pdf'] as const);
       kycDocuments.push({
@@ -387,7 +452,8 @@ function seed(): MockDb {
       tenantId: assignment === 'dedicated' ? faker.helpers.arrayElement(tenants).id : null,
       shared: assignment === 'shared',
       inbound: type === 'sms' ? faker.datatype.boolean({ probability: 0.8 }) : false,
-      providerAccountIds: type === 'voice' ? [pishgamMain.id] : [...faker.helpers.arrayElement<string[]>([[pishgamMain.id], [pishgamMain.id, smppMci.id], [fakeAcc.id]])],
+      providerAccountIds:
+        type === 'voice' ? [pishgamMain.id] : [...faker.helpers.arrayElement<string[]>([[pishgamMain.id], [pishgamMain.id, smppMci.id], [fakeAcc.id]])],
       expiresAt: faker.helpers.maybe(() => iso(now + faker.number.int({ min: -20, max: 400 }) * DAY), { probability: 0.3 }) ?? null,
       note: faker.helpers.maybe(() => 'خط رند', { probability: 0.1 }) ?? null,
       createdAt: past(400, 1),
@@ -409,34 +475,118 @@ function seed(): MockDb {
       if (e === 0 || faker.datatype.boolean({ probability: 0.35 })) {
         const amount = faker.helpers.arrayElement([5_000_000, 10_000_000, 25_000_000, 50_000_000, 120_000_000]);
         available += amount;
-        ledger.push({ id: faker.string.uuid(), transactionId: tx, tenantId: t.id, account: 'available', amount, kind: 'topup', ref: `topup:${faker.string.uuid()}`, memo: 'شارژ کیف پول', createdAt: iso(at) });
+        ledger.push({
+          id: faker.string.uuid(),
+          transactionId: tx,
+          tenantId: t.id,
+          account: 'available',
+          amount,
+          kind: 'topup',
+          ref: `topup:${faker.string.uuid()}`,
+          memo: 'شارژ کیف پول',
+          createdAt: iso(at),
+        });
       } else {
         const amount = Math.min(available, faker.number.int({ min: 200_000, max: 6_000_000 }));
         if (amount <= 0) continue;
         const holdId = faker.string.uuid();
         const ref = `message_request:${faker.string.uuid()}`;
         ledger.push(
-          { id: faker.string.uuid(), transactionId: tx, tenantId: t.id, account: 'available', amount: -amount, kind: 'hold', ref, memo: 'رزرو ارسال گروهی', createdAt: iso(at) },
-          { id: faker.string.uuid(), transactionId: tx, tenantId: t.id, account: 'held', amount, kind: 'hold', ref, memo: 'رزرو ارسال گروهی', createdAt: iso(at) },
+          {
+            id: faker.string.uuid(),
+            transactionId: tx,
+            tenantId: t.id,
+            account: 'available',
+            amount: -amount,
+            kind: 'hold',
+            ref,
+            memo: 'رزرو ارسال گروهی',
+            createdAt: iso(at),
+          },
+          {
+            id: faker.string.uuid(),
+            transactionId: tx,
+            tenantId: t.id,
+            account: 'held',
+            amount,
+            kind: 'hold',
+            ref,
+            memo: 'رزرو ارسال گروهی',
+            createdAt: iso(at),
+          },
         );
         available -= amount;
         const open = e === events - 1;
         if (open) {
           held += amount;
-          holds.push({ id: holdId, tenantId: t.id, ref, amount, captured: 0, released: 0, remaining: amount, status: 'open', expiresAt: null, createdAt: iso(at), closedAt: null });
+          holds.push({
+            id: holdId,
+            tenantId: t.id,
+            ref,
+            amount,
+            captured: 0,
+            released: 0,
+            remaining: amount,
+            status: 'open',
+            expiresAt: null,
+            createdAt: iso(at),
+            closedAt: null,
+          });
         } else {
           const captured = Math.round(amount * faker.number.float({ min: 0.7, max: 1 }));
           const released = amount - captured;
           const tx2 = faker.string.uuid();
-          ledger.push({ id: faker.string.uuid(), transactionId: tx2, tenantId: t.id, account: 'held', amount: -captured, kind: 'capture', ref, memo: 'کسر هزینه پیام‌های ارسال‌شده', createdAt: iso(at + 3_600_000) });
+          ledger.push({
+            id: faker.string.uuid(),
+            transactionId: tx2,
+            tenantId: t.id,
+            account: 'held',
+            amount: -captured,
+            kind: 'capture',
+            ref,
+            memo: 'کسر هزینه پیام‌های ارسال‌شده',
+            createdAt: iso(at + 3_600_000),
+          });
           if (released > 0) {
             ledger.push(
-              { id: faker.string.uuid(), transactionId: tx2, tenantId: t.id, account: 'held', amount: -released, kind: 'release', ref, memo: 'آزادسازی باقی‌مانده', createdAt: iso(at + 3_600_000) },
-              { id: faker.string.uuid(), transactionId: tx2, tenantId: t.id, account: 'available', amount: released, kind: 'release', ref, memo: 'آزادسازی باقی‌مانده', createdAt: iso(at + 3_600_000) },
+              {
+                id: faker.string.uuid(),
+                transactionId: tx2,
+                tenantId: t.id,
+                account: 'held',
+                amount: -released,
+                kind: 'release',
+                ref,
+                memo: 'آزادسازی باقی‌مانده',
+                createdAt: iso(at + 3_600_000),
+              },
+              {
+                id: faker.string.uuid(),
+                transactionId: tx2,
+                tenantId: t.id,
+                account: 'available',
+                amount: released,
+                kind: 'release',
+                ref,
+                memo: 'آزادسازی باقی‌مانده',
+                createdAt: iso(at + 3_600_000),
+              },
             );
             available += released;
           }
-          holds.push({ id: holdId, tenantId: t.id, ref, amount, captured, released, remaining: 0, status: 'closed', expiresAt: null, createdAt: iso(at), closedAt: iso(at + 3_600_000) });
+          holds.push({
+            id: holdId,
+            tenantId: t.id,
+            ref,
+            amount,
+            captured,
+            released,
+            remaining: 0,
+            status: 'closed',
+            expiresAt: null,
+            createdAt: iso(at),
+            closedAt: iso(at + 3_600_000),
+          });
         }
       }
     }
@@ -448,10 +598,13 @@ function seed(): MockDb {
   // ------------------------------------------------ top-ups & adjustments
   const activeTenants = tenants.filter((t) => t.status === 'active');
   const topups: Topup[] = Array.from({ length: 28 }, (_, i) => {
-    const status = i < 7 ? ('pending' as const) : faker.helpers.weightedArrayElement([
-      { weight: 5, value: 'approved' as const },
-      { weight: 1, value: 'rejected' as const },
-    ]);
+    const status =
+      i < 7
+        ? ('pending' as const)
+        : faker.helpers.weightedArrayElement([
+            { weight: 5, value: 'approved' as const },
+            { weight: 1, value: 'rejected' as const },
+          ]);
     const method = faker.helpers.arrayElement(['bank_transfer', 'pos', 'cash', 'other'] as const);
     // Two pending top-ups are created by the super admin: approving them as
     // admin@tekma.dev demonstrates the four-eyes error.
@@ -508,10 +661,13 @@ function seed(): MockDb {
   ];
   const templates: Template[] = Array.from({ length: 34 }, (_, i) => {
     const b = faker.helpers.arrayElement(bodies);
-    const status = i < 6 ? ('pending' as const) : faker.helpers.weightedArrayElement([
-      { weight: 5, value: 'approved' as const },
-      { weight: 1, value: 'rejected' as const },
-    ]);
+    const status =
+      i < 6
+        ? ('pending' as const)
+        : faker.helpers.weightedArrayElement([
+            { weight: 5, value: 'approved' as const },
+            { weight: 1, value: 'rejected' as const },
+          ]);
     return {
       id: faker.string.uuid(),
       tenantId: faker.helpers.arrayElement(tenants).id,
@@ -524,9 +680,7 @@ function seed(): MockDb {
       reviewedBy: status === 'pending' ? null : admins[3]!.id,
       reviewedAt: status === 'pending' ? null : past(30),
       providerRefs:
-        status === 'approved' && b.kind === 'otp'
-          ? [{ providerAccountId: pishgamMain.id, externalId: faker.string.numeric(5), updatedAt: past(20) }]
-          : [],
+        status === 'approved' && b.kind === 'otp' ? [{ providerAccountId: pishgamMain.id, externalId: faker.string.numeric(5), updatedAt: past(20) }] : [],
       createdAt: i < 6 ? past(2) : past(200, 2),
     };
   }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -560,7 +714,11 @@ function seed(): MockDb {
       entityType,
       entityId: entityType === 'settings' ? null : faker.string.uuid(),
       before: action.endsWith('update') ? { status: 'pending_kyc', dailyMessageLimit: null } : null,
-      after: action.endsWith('update') ? { status: 'active', dailyMessageLimit: 200000 } : action === 'provider_account.secret' ? { secret: '[REDACTED]' } : null,
+      after: action.endsWith('update')
+        ? { status: 'active', dailyMessageLimit: 200000 }
+        : action === 'provider_account.secret'
+          ? { secret: '[REDACTED]' }
+          : null,
       ip: system ? null : faker.internet.ipv4(),
       requestId: faker.string.alphanumeric(16),
       createdAt: past(120),

@@ -8,8 +8,8 @@ export interface LineSyncItem {
   number: string;
   type: LineType;
   /**
-     * Inventory line; null for a dry-run creation.
-     * @nullable
-     */
+   * Inventory line; null for a dry-run creation.
+   * @nullable
+   */
   lineId?: string | null;
 }

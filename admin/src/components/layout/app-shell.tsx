@@ -212,7 +212,10 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-svh">
-      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-50 focus:rounded-md focus:bg-background focus:p-2 focus:shadow">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-50 focus:rounded-md focus:bg-background focus:p-2 focus:shadow"
+      >
         پرش به محتوای اصلی
       </a>
       <aside className="sticky top-0 hidden h-svh w-64 shrink-0 flex-col border-e bg-sidebar lg:flex">

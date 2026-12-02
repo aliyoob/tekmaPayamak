@@ -8,14 +8,14 @@
  */
 export interface TenantUpdate {
   /**
-     * @minLength 2
-     * @maxLength 200
-     */
+   * @minLength 2
+   * @maxLength 200
+   */
   name?: string;
   /**
-     * @nullable
-     * @pattern ^[0-9]{10,11}$
-     */
+   * @nullable
+   * @pattern ^[0-9]{10,11}$
+   */
   nationalId?: string | null;
   /** @nullable */
   contactName?: string | null;
@@ -23,21 +23,21 @@ export interface TenantUpdate {
   /** @nullable */
   contactEmail?: string | null;
   /**
-     * null = the default price list.
-     * @nullable
-     */
+   * null = the default price list.
+   * @nullable
+   */
   priceListId?: string | null;
   /**
-     * null = system default.
-     * @minimum 1
-     * @nullable
-     */
+   * null = system default.
+   * @minimum 1
+   * @nullable
+   */
   dailyMessageLimit?: number | null;
   /**
-     * null = system default.
-     * @minimum 1
-     * @nullable
-     */
+   * null = system default.
+   * @minimum 1
+   * @nullable
+   */
   maxTps?: number | null;
   refundUndelivered?: boolean;
   /** @nullable */

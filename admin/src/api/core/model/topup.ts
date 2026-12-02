@@ -12,9 +12,9 @@ export interface Topup {
   amount: number;
   method: TopupMethod;
   /**
-     * Bank tracking number.
-     * @nullable
-     */
+   * Bank tracking number.
+   * @nullable
+   */
   reference?: string | null;
   /** A receipt file is attached (downloadTopupReceipt). */
   hasReceipt: boolean;
@@ -29,9 +29,9 @@ export interface Topup {
   /** @nullable */
   decisionNote?: string | null;
   /**
-     * Set when approved.
-     * @nullable
-     */
+   * Set when approved.
+   * @nullable
+   */
   ledgerTransactionId?: string | null;
   createdAt: string;
 }

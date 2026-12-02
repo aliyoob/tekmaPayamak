@@ -8,8 +8,7 @@
  * review; verified = approved (required for status active); rejected =
  * rejected or revoked (uploading a document resubmits → pending).
  */
-export type KycStatus = typeof KycStatus[keyof typeof KycStatus];
-
+export type KycStatus = (typeof KycStatus)[keyof typeof KycStatus];
 
 export const KycStatus = {
   not_submitted: 'not_submitted',

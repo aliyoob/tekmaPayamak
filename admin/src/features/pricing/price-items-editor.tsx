@@ -17,7 +17,12 @@ export const itemRowSchema = z.object({
   operator: z.enum(['any', 'mci', 'irancell', 'rightel', 'mvno']),
   encoding: z.enum(['any', 'gsm7', 'ucs2']),
   lineClass: z.enum(['any', 'advertising', 'service', 'otp']),
-  unit: z.number({ error: 'الزامی' }).int().min(0, 'منفی مجاز نیست').nullable().refine((v) => v !== null, 'مبلغ را وارد کنید.'),
+  unit: z
+    .number({ error: 'الزامی' })
+    .int()
+    .min(0, 'منفی مجاز نیست')
+    .nullable()
+    .refine((v) => v !== null, 'مبلغ را وارد کنید.'),
 });
 export type ItemRow = z.output<typeof itemRowSchema>;
 export type ItemRowInput = z.input<typeof itemRowSchema>;
@@ -113,23 +118,55 @@ export function PriceItemsEditor({
                 <TableRow key={f.id} className="align-top">
                   <TableCell className="pt-3 text-muted-foreground">{toPersianDigits(i + 1)}</TableCell>
                   <TableCell>
-                    <Controller control={control} name={`${name}.${i}.channel`} render={({ field }) => <EnumSelect label="کانال" value={field.value as PriceChannel} onChange={field.onChange} labels={priceChannelLabel} />} />
+                    <Controller
+                      control={control}
+                      name={`${name}.${i}.channel`}
+                      render={({ field }) => (
+                        <EnumSelect label="کانال" value={field.value as PriceChannel} onChange={field.onChange} labels={priceChannelLabel} />
+                      )}
+                    />
                     {err?.channel && <p className="mt-1 text-xs text-destructive">{err.channel.message}</p>}
                   </TableCell>
                   <TableCell>
-                    <Controller control={control} name={`${name}.${i}.operator`} render={({ field }) => <EnumSelect label="اپراتور" value={field.value as PriceOperator} onChange={field.onChange} labels={priceOperatorLabel} />} />
+                    <Controller
+                      control={control}
+                      name={`${name}.${i}.operator`}
+                      render={({ field }) => (
+                        <EnumSelect label="اپراتور" value={field.value as PriceOperator} onChange={field.onChange} labels={priceOperatorLabel} />
+                      )}
+                    />
                   </TableCell>
                   <TableCell>
-                    <Controller control={control} name={`${name}.${i}.encoding`} render={({ field }) => <EnumSelect label="زبان" value={field.value as PriceEncoding} onChange={field.onChange} labels={priceEncodingLabel} />} />
+                    <Controller
+                      control={control}
+                      name={`${name}.${i}.encoding`}
+                      render={({ field }) => (
+                        <EnumSelect label="زبان" value={field.value as PriceEncoding} onChange={field.onChange} labels={priceEncodingLabel} />
+                      )}
+                    />
                   </TableCell>
                   <TableCell>
-                    <Controller control={control} name={`${name}.${i}.lineClass`} render={({ field }) => <EnumSelect label="کلاس خط" value={field.value as PriceLineClass} onChange={field.onChange} labels={priceLineClassLabel} />} />
+                    <Controller
+                      control={control}
+                      name={`${name}.${i}.lineClass`}
+                      render={({ field }) => (
+                        <EnumSelect label="کلاس خط" value={field.value as PriceLineClass} onChange={field.onChange} labels={priceLineClassLabel} />
+                      )}
+                    />
                   </TableCell>
                   <TableCell className="min-w-40">
                     <Controller
                       control={control}
                       name={`${name}.${i}.unit`}
-                      render={({ field }) => <TomanInput value={field.value as number | null} onChange={field.onChange} onBlur={field.onBlur} invalid={!!err?.unit} showRial={false} />}
+                      render={({ field }) => (
+                        <TomanInput
+                          value={field.value as number | null}
+                          onChange={field.onChange}
+                          onBlur={field.onBlur}
+                          invalid={!!err?.unit}
+                          showRial={false}
+                        />
+                      )}
                     />
                     {err?.unit && <p className="mt-1 text-xs text-destructive">{err.unit.message}</p>}
                   </TableCell>
@@ -146,7 +183,14 @@ export function PriceItemsEditor({
                     </TableCell>
                   )}
                   <TableCell>
-                    <Button type="button" variant="ghost" size="icon-sm" aria-label={`حذف ردیف ${toPersianDigits(i + 1)}`} onClick={() => remove(i)} disabled={fields.length === 1}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`حذف ردیف ${toPersianDigits(i + 1)}`}
+                      onClick={() => remove(i)}
+                      disabled={fields.length === 1}
+                    >
                       <Trash2Icon className="text-destructive" />
                     </Button>
                   </TableCell>
@@ -156,7 +200,9 @@ export function PriceItemsEditor({
           </TableBody>
         </Table>
       </div>
-      <p className="text-xs text-muted-foreground">«همه» یعنی هر مقدار؛ دقیق‌ترین ردیف منطبق برنده است. مبالغ به ازای هر بخش پیامک (برای صوتی به ازای هر تماس).</p>
+      <p className="text-xs text-muted-foreground">
+        «همه» یعنی هر مقدار؛ دقیق‌ترین ردیف منطبق برنده است. مبالغ به ازای هر بخش پیامک (برای صوتی به ازای هر تماس).
+      </p>
       <Button type="button" variant="outline" size="sm" className="w-fit" onClick={() => append(newRow())}>
         <PlusIcon /> افزودن ردیف
       </Button>
@@ -164,7 +210,15 @@ export function PriceItemsEditor({
   );
 }
 
-export function PriceItemsView({ items, unitLabel, tax }: { items: { channel: PriceChannel; operator: PriceOperator; encoding: PriceEncoding; lineClass: PriceLineClass; unit: number }[]; unitLabel: string; tax?: TaxRate }) {
+export function PriceItemsView({
+  items,
+  unitLabel,
+  tax,
+}: {
+  items: { channel: PriceChannel; operator: PriceOperator; encoding: PriceEncoding; lineClass: PriceLineClass; unit: number }[];
+  unitLabel: string;
+  tax?: TaxRate;
+}) {
   return (
     <div className="overflow-x-auto rounded-lg border">
       <Table>

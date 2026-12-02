@@ -64,7 +64,9 @@ export function ChangePasswordForm() {
       { data: { currentPassword: v.currentPassword, newPassword: v.newPassword } },
       {
         onSuccess: () => {
-          queryClient.setQueryData<Me>(meQueryKey, (old) => (old ? { ...old, mustChangePassword: false, admin: { ...old.admin, mustChangePassword: false } } : old));
+          queryClient.setQueryData<Me>(meQueryKey, (old) =>
+            old ? { ...old, mustChangePassword: false, admin: { ...old.admin, mustChangePassword: false } } : old,
+          );
           toast.success('رمز عبور تغییر کرد. نشست‌های دیگر شما بسته شد.');
           router.replace('/');
         },
@@ -89,9 +91,7 @@ export function ChangePasswordForm() {
         </span>
         <CardTitle className="text-lg">{forced ? 'تغییر رمز موقت' : 'تغییر رمز عبور'}</CardTitle>
         <CardDescription>
-          {forced
-            ? 'با رمز موقت وارد شده‌اید. پیش از استفاده از پنل، رمز عبور تازه‌ای انتخاب کنید.'
-            : 'پس از تغییر، همه نشست‌های دیگر شما بسته می‌شوند.'}
+          {forced ? 'با رمز موقت وارد شده‌اید. پیش از استفاده از پنل، رمز عبور تازه‌ای انتخاب کنید.' : 'پس از تغییر، همه نشست‌های دیگر شما بسته می‌شوند.'}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -99,7 +99,14 @@ export function ChangePasswordForm() {
           <FieldGroup>
             <Field data-invalid={!!err.currentPassword}>
               <FieldLabel htmlFor={ids.current}>{forced ? 'رمز موقت' : 'رمز فعلی'}</FieldLabel>
-              <Input id={ids.current} type="password" dir="ltr" autoComplete="current-password" aria-invalid={!!err.currentPassword} {...form.register('currentPassword')} />
+              <Input
+                id={ids.current}
+                type="password"
+                dir="ltr"
+                autoComplete="current-password"
+                aria-invalid={!!err.currentPassword}
+                {...form.register('currentPassword')}
+              />
               <FieldError errors={[err.currentPassword]} />
             </Field>
             <Field data-invalid={!!err.newPassword}>

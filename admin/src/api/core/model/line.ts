@@ -14,19 +14,19 @@ export interface Line {
   class: LineClass;
   status: LineStatus;
   /**
-     * Dedicated tenant; null when shared or unassigned.
-     * @nullable
-     */
+   * Dedicated tenant; null when shared or unassigned.
+   * @nullable
+   */
   tenantId?: string | null;
   shared: boolean;
   /**
-     * Collect MO (mobile-originated) messages sent to this number
-     * (lines.Line.Inbound): pull providers poll it while the line is
-     * `active`, push providers' deliveries to it are accepted. MO
-     * includes opt-out replies (e.g. لغو11), so turning it off on an
-     * advertising line stops opt-out handling for that number. Only
-     * meaningful for `sms` lines; always `false` for `voice` lines.
-     */
+   * Collect MO (mobile-originated) messages sent to this number
+   * (lines.Line.Inbound): pull providers poll it while the line is
+   * `active`, push providers' deliveries to it are accepted. MO
+   * includes opt-out replies (e.g. لغو11), so turning it off on an
+   * advertising line stops opt-out handling for that number. Only
+   * meaningful for `sms` lines; always `false` for `voice` lines.
+   */
   inbound: boolean;
   /** Upstream accounts serving this number, in preference order. */
   providerAccountIds: string[];

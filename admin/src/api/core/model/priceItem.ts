@@ -16,8 +16,8 @@ export interface PriceItem {
   encoding: PriceEncoding;
   lineClass: PriceLineClass;
   /**
-     * Rial per part (per call for voice) excluding VAT and levy.
-     * @minimum 0
-     */
+   * Rial per part (per call for voice) excluding VAT and levy.
+   * @minimum 0
+   */
   unitNet: number;
 }

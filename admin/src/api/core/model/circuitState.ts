@@ -6,8 +6,7 @@
 /**
  * Runtime routing state (owned by routing).
  */
-export type CircuitState = typeof CircuitState[keyof typeof CircuitState];
-
+export type CircuitState = (typeof CircuitState)[keyof typeof CircuitState];
 
 export const CircuitState = {
   closed: 'closed',

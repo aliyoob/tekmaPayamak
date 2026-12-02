@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type LedgerEntryKind = typeof LedgerEntryKind[keyof typeof LedgerEntryKind];
-
+export type LedgerEntryKind = (typeof LedgerEntryKind)[keyof typeof LedgerEntryKind];
 
 export const LedgerEntryKind = {
   topup: 'topup',

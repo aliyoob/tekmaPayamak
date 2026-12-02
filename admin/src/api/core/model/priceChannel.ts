@@ -6,8 +6,7 @@
 /**
  * billing.Channel.
  */
-export type PriceChannel = typeof PriceChannel[keyof typeof PriceChannel];
-
+export type PriceChannel = (typeof PriceChannel)[keyof typeof PriceChannel];
 
 export const PriceChannel = {
   sms: 'sms',

@@ -12,9 +12,9 @@ export interface ProviderConfigPishgamSmart {
   /** Same rules as ProviderConfigPishgamWS.baseUrl. Endpoint-identifying. */
   baseUrl?: string;
   /**
-     * Same rules as ProviderConfigPishgamWS.timeoutSeconds (effective timeout = min(timeoutSeconds, PROVIDER_HTTP_TIMEOUT)).
-     * @minimum 1
-     * @maximum 60
-     */
+   * Same rules as ProviderConfigPishgamWS.timeoutSeconds (effective timeout = min(timeoutSeconds, PROVIDER_HTTP_TIMEOUT)).
+   * @minimum 1
+   * @maximum 60
+   */
   timeoutSeconds?: number;
 }

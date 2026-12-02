@@ -116,6 +116,8 @@ function ProfileTab({ tenant }: { tenant: Tenant }) {
   const { can } = useCan();
   const queryClient = useQueryClient();
   const form = useForm<TenantFormInput, unknown, TenantFormValues>({ resolver: zodResolver(tenantSchema), defaultValues: tenantToForm(tenant) });
+  // Read during render: react-hook-form only tracks dirtyFields once subscribed (PATCH sends only these).
+  const { dirtyFields } = form.formState;
   const update = useUpdateTenant({ mutation: { meta: { inlineErrors: true } } });
   const [unmatched, setUnmatched] = useState<ReturnType<typeof applyFieldErrors>>([]);
   const editable = can('tenants.write');
@@ -126,7 +128,7 @@ function ProfileTab({ tenant }: { tenant: Tenant }) {
   }, [tenant]);
 
   const submit = form.handleSubmit((values) => {
-    const patch = buildPatch(values, form.formState.dirtyFields, tenantPatchOptions);
+    const patch = buildPatch(values, dirtyFields, tenantPatchOptions);
     if (Object.keys(patch).length === 0) return;
     update.mutate(
       { tenantId: tenant.id, data: patch },

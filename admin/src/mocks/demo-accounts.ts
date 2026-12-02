@@ -24,4 +24,3 @@ export const DEMO_ACCOUNTS: DemoAccount[] = [
   { email: 'readonly@tekma.dev', roles: ['read_only'], label: 'فقط‌خواندنی' },
   { email: 'new@tekma.dev', roles: ['support'], label: 'ادمین جدید (رمز موقت + فعال‌سازی TOTP)' },
 ];
-

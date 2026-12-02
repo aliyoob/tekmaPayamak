@@ -7,9 +7,9 @@ export interface TaxRateCreate {
   /** Default now; not in the past. */
   effectiveFrom?: string;
   /**
-     * @minimum 0
-     * @maximum 10000
-     */
+   * @minimum 0
+   * @maximum 10000
+   */
   vatBasisPoints: number;
   /** @minimum 0 */
   levyPerPart: number;

@@ -27,7 +27,10 @@ export const tenantSchema = z.object({
     .refine((v) => v === '' || /^\d{10,11}$/.test(v), 'کد ملی ۱۰ رقم و شناسه ملی ۱۱ رقم است.'),
   contactName: z.string(),
   contactMobile: z.string().refine((v) => normalizeMobile(v) !== null, 'شماره موبایل معتبر ایرانی وارد کنید (مثلاً ۰۹۱۲۳۴۵۶۷۸۹).'),
-  contactEmail: z.string().trim().refine((v) => v === '' || z.email().safeParse(v).success, 'ایمیل نامعتبر است.'),
+  contactEmail: z
+    .string()
+    .trim()
+    .refine((v) => v === '' || z.email().safeParse(v).success, 'ایمیل نامعتبر است.'),
   priceListId: z.string(),
   dailyMessageLimit: z.number().int().min(1, 'حداقل ۱').nullable(),
   maxTps: z.number().int().min(1, 'حداقل ۱').nullable(),
@@ -138,7 +141,14 @@ export function TenantFormFields({ form, mode }: { form: UseFormReturn<TenantFor
         <Input id={id('contactName')} {...form.register('contactName')} />
       </FormField>
       <FormField label="موبایل رابط" htmlFor={id('contactMobile')} error={e.contactMobile} required>
-        <Input id={id('contactMobile')} dir="ltr" inputMode="tel" placeholder="09121234567" aria-invalid={!!e.contactMobile} {...form.register('contactMobile')} />
+        <Input
+          id={id('contactMobile')}
+          dir="ltr"
+          inputMode="tel"
+          placeholder="09121234567"
+          aria-invalid={!!e.contactMobile}
+          {...form.register('contactMobile')}
+        />
       </FormField>
       <FormField label="ایمیل رابط" htmlFor={id('contactEmail')} error={e.contactEmail}>
         <Input id={id('contactEmail')} dir="ltr" type="email" aria-invalid={!!e.contactEmail} {...form.register('contactEmail')} />
@@ -175,7 +185,9 @@ export function TenantFormFields({ form, mode }: { form: UseFormReturn<TenantFor
         <Controller
           control={form.control}
           name="dailyMessageLimit"
-          render={({ field }) => <IntegerInput id={id('dailyMessageLimit')} value={field.value} onChange={field.onChange} onBlur={field.onBlur} invalid={!!e.dailyMessageLimit} />}
+          render={({ field }) => (
+            <IntegerInput id={id('dailyMessageLimit')} value={field.value} onChange={field.onChange} onBlur={field.onBlur} invalid={!!e.dailyMessageLimit} />
+          )}
         />
       </FormField>
       <FormField

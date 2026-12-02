@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type LineStatus = typeof LineStatus[keyof typeof LineStatus];
-
+export type LineStatus = (typeof LineStatus)[keyof typeof LineStatus];
 
 export const LineStatus = {
   active: 'active',

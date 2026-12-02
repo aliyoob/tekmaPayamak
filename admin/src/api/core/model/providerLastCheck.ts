@@ -11,13 +11,13 @@ export interface ProviderLastCheck {
   /** Authentication and connectivity succeeded. */
   ok: boolean;
   /**
-     * Short, sanitized reason when ok is false (never secrets or full numbers); null when ok.
-     * @nullable
-     */
+   * Short, sanitized reason when ok is false (never secrets or full numbers); null when ok.
+   * @nullable
+   */
   error: string | null;
   /**
-     * Our public IP as the provider saw it; null when the adapter cannot report it.
-     * @nullable
-     */
+   * Our public IP as the provider saw it; null when the adapter cannot report it.
+   * @nullable
+   */
   egressIp: string | null;
 }

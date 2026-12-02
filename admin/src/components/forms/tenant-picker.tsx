@@ -102,7 +102,12 @@ export function TenantName({ id, link = true }: { id: string | null | undefined;
   const allowed = can('tenants.read');
   const q = useGetTenant(id ?? '', { query: { enabled: !!id && allowed, staleTime: 5 * 60_000 } });
   if (!id) return <span className="text-muted-foreground">—</span>;
-  if (!allowed) return <span dir="ltr" className="font-mono text-xs">{shortId(id)}</span>;
+  if (!allowed)
+    return (
+      <span dir="ltr" className="font-mono text-xs">
+        {shortId(id)}
+      </span>
+    );
   if (q.isPending) return <Skeleton className="inline-block h-4 w-24 align-middle" />;
   const name = q.data?.name ?? shortId(id);
   return link ? (

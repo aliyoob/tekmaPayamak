@@ -158,7 +158,14 @@ export function AuditTable({ fixed = {}, filters = {} }: { fixed?: Partial<ListA
         </Table>
       </div>
       {!q.isPending && q.data?.items.length === 0 && <EmptyState title="رویدادی پیدا نشد" />}
-      <CursorPager page={pager.page} hasPrev={pager.hasPrev} nextCursor={q.data?.nextCursor} onPrev={pager.prev} onNext={pager.next} isFetching={q.isFetching} />
+      <CursorPager
+        page={pager.page}
+        hasPrev={pager.hasPrev}
+        nextCursor={q.data?.nextCursor}
+        onPrev={pager.prev}
+        onNext={pager.next}
+        isFetching={q.isFetching}
+      />
     </div>
   );
 }

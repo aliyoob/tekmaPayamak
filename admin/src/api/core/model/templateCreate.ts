@@ -10,8 +10,8 @@ export interface TemplateCreate {
   /** @maxLength 200 */
   title?: string;
   /**
-     * @minLength 1
-     * @maxLength 1000
-     */
+   * @minLength 1
+   * @maxLength 1000
+   */
   body: string;
 }

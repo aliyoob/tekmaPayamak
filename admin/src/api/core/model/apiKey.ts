@@ -14,13 +14,13 @@ export interface ApiKey {
   /** IPs or CIDRs allowed to use the key; empty = any IP. */
   allowedIps: string[];
   /**
-     * `true` = sk_live_ key (real traffic). `false` = sk_test_ sandbox
-     * key (tenant.APIKeyPrincipal.Live = false), in every environment:
-     * messaging never calls a real provider for it and simulates the
-     * outcome in-process (as the fake provider would), never holds or
-     * charges the wallet, and does not count it against the tenant's
-     * limits (e.g. dailyMessageLimit).
-     */
+   * `true` = sk_live_ key (real traffic). `false` = sk_test_ sandbox
+   * key (tenant.APIKeyPrincipal.Live = false), in every environment:
+   * messaging never calls a real provider for it and simulates the
+   * outcome in-process (as the fake provider would), never holds or
+   * charges the wallet, and does not count it against the tenant's
+   * limits (e.g. dailyMessageLimit).
+   */
   live: boolean;
   /** @nullable */
   lastUsedAt?: string | null;

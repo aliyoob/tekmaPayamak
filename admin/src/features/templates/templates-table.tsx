@@ -71,9 +71,16 @@ export function TemplatesTable({ tenantId, status = '' }: { tenantId?: string; s
       ),
     },
     { header: 'نوع', cell: ({ row }) => templateKindLabel[row.original.kind], meta: { className: 'hidden sm:table-cell' } },
-    ...(tenantId ? [] : [{ header: 'مشتری', cell: ({ row }) => <TenantName id={row.original.tenantId} />, meta: { className: 'hidden md:table-cell' } } as ColumnDef<Template>]),
+    ...(tenantId
+      ? []
+      : [
+          { header: 'مشتری', cell: ({ row }) => <TenantName id={row.original.tenantId} />, meta: { className: 'hidden md:table-cell' } } as ColumnDef<Template>,
+        ]),
     { header: 'پارامترها', cell: ({ row }) => <Num value={row.original.paramCount} />, meta: { className: 'hidden lg:table-cell' } },
-    { header: 'وضعیت', cell: ({ row }) => <StatusBadge tone={templateStatusTone[row.original.status]}>{templateStatusLabel[row.original.status]}</StatusBadge> },
+    {
+      header: 'وضعیت',
+      cell: ({ row }) => <StatusBadge tone={templateStatusTone[row.original.status]}>{templateStatusLabel[row.original.status]}</StatusBadge>,
+    },
     { header: 'ثبت', cell: ({ row }) => <DateTime value={row.original.createdAt} relative />, meta: { className: 'hidden md:table-cell' } },
   ];
 
@@ -87,7 +94,16 @@ export function TemplatesTable({ tenantId, status = '' }: { tenantId?: string; s
       onRetry={() => void query.refetch()}
       getRowId={(t) => t.id}
       emptyTitle={status === 'pending' ? 'الگویی در انتظار بازبینی نیست' : 'الگویی پیدا نشد'}
-      footer={<CursorPager page={pager.page} hasPrev={pager.hasPrev} nextCursor={query.data?.nextCursor} onPrev={pager.prev} onNext={pager.next} isFetching={query.isFetching} />}
+      footer={
+        <CursorPager
+          page={pager.page}
+          hasPrev={pager.hasPrev}
+          nextCursor={query.data?.nextCursor}
+          onPrev={pager.prev}
+          onNext={pager.next}
+          isFetching={query.isFetching}
+        />
+      }
     />
   );
 }

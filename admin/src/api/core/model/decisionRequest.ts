@@ -7,8 +7,8 @@ import type { Decision } from './decision';
 export interface DecisionRequest {
   decision: Decision;
   /**
-     * Required (min 3 characters) when rejecting.
-     * @maxLength 1000
-     */
+   * Required (min 3 characters) when rejecting.
+   * @maxLength 1000
+   */
   note?: string;
 }

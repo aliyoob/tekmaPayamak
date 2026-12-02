@@ -6,9 +6,9 @@ import type { ProviderConfig } from './providerConfig';
 
 export interface ProviderAccountCreate {
   /**
-     * @minLength 2
-     * @maxLength 100
-     */
+   * @minLength 2
+   * @maxLength 100
+   */
   name: string;
   config: ProviderConfig;
   /** Token or bind password; write-only. */

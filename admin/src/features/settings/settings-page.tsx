@@ -37,8 +37,18 @@ const timeField = (max: number) =>
 const settingsSchema = z.object({
   start: timeField(1439),
   end: timeField(1440),
-  defaultDailyMessageLimit: z.number({ error: 'الزامی' }).int().min(1, 'حداقل ۱').nullable().refine((v) => v !== null, 'الزامی'),
-  defaultMaxTps: z.number({ error: 'الزامی' }).int().min(1, 'حداقل ۱').nullable().refine((v) => v !== null, 'الزامی'),
+  defaultDailyMessageLimit: z
+    .number({ error: 'الزامی' })
+    .int()
+    .min(1, 'حداقل ۱')
+    .nullable()
+    .refine((v) => v !== null, 'الزامی'),
+  defaultMaxTps: z
+    .number({ error: 'الزامی' })
+    .int()
+    .min(1, 'حداقل ۱')
+    .nullable()
+    .refine((v) => v !== null, 'الزامی'),
   blockLinksOnAdvertising: z.boolean(),
   alertMobiles: z.array(z.object({ value: z.string().refine((v) => normalizeMobile(v) !== null, 'شماره موبایل معتبر نیست.') })),
 });
@@ -252,7 +262,13 @@ export function SettingsPage() {
         title="تنظیمات سامانه"
         description={can('settings.manage') ? 'همه تنظیمات با هم ذخیره و در لاگ ممیزی ثبت می‌شوند.' : 'فقط مشاهده؛ برای تغییر، مجوز «تغییر تنظیمات» لازم است.'}
       />
-      {q.isPending ? <Skeleton className="h-96 w-full" /> : q.error ? <QueryError error={q.error} onRetry={() => void q.refetch()} /> : <SettingsForm settings={q.data} />}
+      {q.isPending ? (
+        <Skeleton className="h-96 w-full" />
+      ) : q.error ? (
+        <QueryError error={q.error} onRetry={() => void q.refetch()} />
+      ) : (
+        <SettingsForm settings={q.data} />
+      )}
     </RequirePermission>
   );
 }

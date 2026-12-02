@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type ProviderAccountStatus = typeof ProviderAccountStatus[keyof typeof ProviderAccountStatus];
-
+export type ProviderAccountStatus = (typeof ProviderAccountStatus)[keyof typeof ProviderAccountStatus];
 
 export const ProviderAccountStatus = {
   active: 'active',

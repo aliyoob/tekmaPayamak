@@ -34,7 +34,8 @@ import { toPersianDigits } from '@/lib/format';
 import { apiScopeLabel, optionsOf } from '@/lib/labels';
 import { buildPatch } from '@/lib/patch';
 
-const IP_RE = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?:\/(?:3[0-2]|[12]?\d))?|[0-9a-fA-F:]+:[0-9a-fA-F:]*(?:\/(?:12[0-8]|1[01]\d|\d?\d))?)$/;
+const IP_RE =
+  /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?:\/(?:3[0-2]|[12]?\d))?|[0-9a-fA-F:]+:[0-9a-fA-F:]*(?:\/(?:12[0-8]|1[01]\d|\d?\d))?)$/;
 
 export function parseIpList(text: string): { ips: string[]; invalid: string[] } {
   const ips = text
@@ -75,6 +76,8 @@ function KeyForm({ tenant, apiKey, onCreated, onDone }: { tenant: Tenant; apiKey
   const [unmatched, setUnmatched] = useState<ReturnType<typeof applyFieldErrors>>([]);
   const ids = { name: useId(), ips: useId(), live: useId(), exp: useId() };
   const e = form.formState.errors;
+  // Read during render: react-hook-form only tracks dirtyFields once subscribed (PATCH sends only these).
+  const { dirtyFields } = form.formState;
   const fields = ['name', 'scopes', 'allowedIps', 'live', 'expiresAt'];
   const fieldMap = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`allowedIps.${i}`, 'allowedIps']));
 
@@ -86,7 +89,7 @@ function KeyForm({ tenant, apiKey, onCreated, onDone }: { tenant: Tenant; apiKey
   const submit = form.handleSubmit((v) => {
     const onError = (err: unknown) => setUnmatched(applyFieldErrors(err, form.setError, { fields, fieldMap }));
     if (apiKey) {
-      const patch = buildPatch(v, form.formState.dirtyFields, {
+      const patch = buildPatch(v, dirtyFields, {
         nullable: ['expiresAt'],
         transform: { allowedIps: (t: string) => parseIpList(t).ips, name: (n: string) => n.trim() },
       });
@@ -159,7 +162,14 @@ function KeyForm({ tenant, apiKey, onCreated, onDone }: { tenant: Tenant; apiKey
           )}
         />
         <FormField label="IPهای مجاز" htmlFor={ids.ips} error={e.allowedIps} description="هر IP یا CIDR در یک خط؛ خالی = همه IPها.">
-          <Textarea id={ids.ips} dir="ltr" rows={3} placeholder={'185.112.36.0/24\n2.144.10.5'} aria-invalid={!!e.allowedIps} {...form.register('allowedIps')} />
+          <Textarea
+            id={ids.ips}
+            dir="ltr"
+            rows={3}
+            placeholder={'185.112.36.0/24\n2.144.10.5'}
+            aria-invalid={!!e.allowedIps}
+            {...form.register('allowedIps')}
+          />
         </FormField>
         {!apiKey && (
           <Controller

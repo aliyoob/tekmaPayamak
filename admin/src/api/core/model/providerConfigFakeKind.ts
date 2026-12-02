@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type ProviderConfigFakeKind = typeof ProviderConfigFakeKind[keyof typeof ProviderConfigFakeKind];
-
+export type ProviderConfigFakeKind = (typeof ProviderConfigFakeKind)[keyof typeof ProviderConfigFakeKind];
 
 export const ProviderConfigFakeKind = {
   fake: 'fake',

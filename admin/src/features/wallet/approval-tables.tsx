@@ -52,7 +52,15 @@ function StatusFilter({ value, onChange }: { value: string; onChange: (v: string
   );
 }
 
-function DecideButton({ createdBy, onClick, permission }: { createdBy: string; onClick: () => void; permission: 'wallet.topup.approve' | 'wallet.adjust.approve' }) {
+function DecideButton({
+  createdBy,
+  onClick,
+  permission,
+}: {
+  createdBy: string;
+  onClick: () => void;
+  permission: 'wallet.topup.approve' | 'wallet.adjust.approve';
+}) {
   const { me, can } = useCan();
   if (!can(permission)) return null;
   const own = me?.admin.id === createdBy;
@@ -75,9 +83,7 @@ function DecideButton({ createdBy, onClick, permission }: { createdBy: string; o
 const FOUR_EYES_NOTE = (
   <Alert>
     <ShieldAlertIcon />
-    <AlertDescription>
-      قاعده چهارچشم: ثبت‌کننده، و ادمینی که ثبت‌کننده حسابش را ساخته یا رمزش را بازنشانی کرده، نمی‌تواند تصمیم بگیرد.
-    </AlertDescription>
+    <AlertDescription>قاعده چهارچشم: ثبت‌کننده، و ادمینی که ثبت‌کننده حسابش را ساخته یا رمزش را بازنشانی کرده، نمی‌تواند تصمیم بگیرد.</AlertDescription>
   </Alert>
 );
 
@@ -138,7 +144,11 @@ export function TopupsTable({ tenantId, status, onStatusChange }: { tenantId?: s
               <AdminName id={t.decidedBy} /> · <DateTime value={t.decidedAt} relative />
             </span>
           )}
-          {t.decisionNote && <span className="max-w-48 truncate text-xs text-muted-foreground" title={t.decisionNote}>{t.decisionNote}</span>}
+          {t.decisionNote && (
+            <span className="max-w-48 truncate text-xs text-muted-foreground" title={t.decisionNote}>
+              {t.decisionNote}
+            </span>
+          )}
         </div>
       ),
     },
@@ -166,7 +176,16 @@ export function TopupsTable({ tenantId, status, onStatusChange }: { tenantId?: s
         onRetry={() => void query.refetch()}
         getRowId={(t) => t.id}
         emptyTitle={status === 'pending' ? 'شارژی در انتظار تأیید نیست' : 'شارژی پیدا نشد'}
-        footer={<CursorPager page={pager.page} hasPrev={pager.hasPrev} nextCursor={query.data?.nextCursor} onPrev={pager.prev} onNext={pager.next} isFetching={query.isFetching} />}
+        footer={
+          <CursorPager
+            page={pager.page}
+            hasPrev={pager.hasPrev}
+            nextCursor={query.data?.nextCursor}
+            onPrev={pager.prev}
+            onNext={pager.next}
+            isFetching={query.isFetching}
+          />
+        }
       />
       <DecisionDialog
         open={!!deciding}
@@ -205,11 +224,22 @@ export function TopupsTable({ tenantId, status, onStatusChange }: { tenantId?: s
   );
 }
 
-export function AdjustmentsTable({ tenantId, status, onStatusChange }: { tenantId?: string; status: ApprovalStatus | ''; onStatusChange?: (s: string) => void }) {
+export function AdjustmentsTable({
+  tenantId,
+  status,
+  onStatusChange,
+}: {
+  tenantId?: string;
+  status: ApprovalStatus | '';
+  onStatusChange?: (s: string) => void;
+}) {
   const queryClient = useQueryClient();
   const pager = useCursorPagination(`${tenantId}|${status}`);
   const [deciding, setDeciding] = useState<Adjustment | null>(null);
-  const query = useListAdjustments({ tenantId, status: status || undefined, cursor: pager.cursor, limit: 25 }, { query: { placeholderData: keepPreviousData } });
+  const query = useListAdjustments(
+    { tenantId, status: status || undefined, cursor: pager.cursor, limit: 25 },
+    { query: { placeholderData: keepPreviousData } },
+  );
   const decide = useDecideAdjustment({ mutation: { meta: { inlineErrors: true } } });
 
   const columns: ColumnDef<Adjustment>[] = [
@@ -263,7 +293,16 @@ export function AdjustmentsTable({ tenantId, status, onStatusChange }: { tenantI
         onRetry={() => void query.refetch()}
         getRowId={(a) => a.id}
         emptyTitle={status === 'pending' ? 'اصلاحیه‌ای در انتظار تأیید نیست' : 'اصلاحیه‌ای پیدا نشد'}
-        footer={<CursorPager page={pager.page} hasPrev={pager.hasPrev} nextCursor={query.data?.nextCursor} onPrev={pager.prev} onNext={pager.next} isFetching={query.isFetching} />}
+        footer={
+          <CursorPager
+            page={pager.page}
+            hasPrev={pager.hasPrev}
+            nextCursor={query.data?.nextCursor}
+            onPrev={pager.prev}
+            onNext={pager.next}
+            isFetching={query.isFetching}
+          />
+        }
       />
       <DecisionDialog
         open={!!deciding}

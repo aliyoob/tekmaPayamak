@@ -8,14 +8,14 @@ export interface PriceListSummary {
   name: string;
   isDefault: boolean;
   /**
-     * Version in effect now; null if the first version is still scheduled.
-     * @nullable
-     */
+   * Version in effect now; null if the first version is still scheduled.
+   * @nullable
+   */
   effectiveVersion?: number | null;
   /**
-     * When the next scheduled version starts.
-     * @nullable
-     */
+   * When the next scheduled version starts.
+   * @nullable
+   */
   nextEffectiveFrom?: string | null;
   createdAt: string;
   updatedAt: string;

@@ -7,8 +7,8 @@ export interface PasswordChangeRequest {
   /** The temporary password during a forced change. */
   currentPassword: string;
   /**
-     * @minLength 12
-     * @maxLength 128
-     */
+   * @minLength 12
+   * @maxLength 128
+   */
   newPassword: string;
 }

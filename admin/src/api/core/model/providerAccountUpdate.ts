@@ -10,22 +10,22 @@ import type { ProviderConfig } from './providerConfig';
  */
 export interface ProviderAccountUpdate {
   /**
-     * @minLength 2
-     * @maxLength 100
-     */
+   * @minLength 2
+   * @maxLength 100
+   */
   name?: string;
   status?: ProviderAccountStatus;
   config?: ProviderConfig;
   /** Required when `config` changes an endpoint-identifying field; replaces the stored secret. */
   secret?: string;
   /**
-     * @minimum 1
-     * @nullable
-     */
+   * @minimum 1
+   * @nullable
+   */
   maxQps?: number | null;
   /**
-     * @minimum 1
-     * @nullable
-     */
+   * @minimum 1
+   * @nullable
+   */
   maxConcurrency?: number | null;
 }

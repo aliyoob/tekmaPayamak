@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type ProviderConfigPishgamSmartKind = typeof ProviderConfigPishgamSmartKind[keyof typeof ProviderConfigPishgamSmartKind];
-
+export type ProviderConfigPishgamSmartKind = (typeof ProviderConfigPishgamSmartKind)[keyof typeof ProviderConfigPishgamSmartKind];
 
 export const ProviderConfigPishgamSmartKind = {
   pishgamrayan_smart: 'pishgamrayan_smart',

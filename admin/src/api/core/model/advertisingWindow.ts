@@ -12,13 +12,13 @@
  */
 export interface AdvertisingWindow {
   /**
-     * @minimum 0
-     * @maximum 1439
-     */
+   * @minimum 0
+   * @maximum 1439
+   */
   start: number;
   /**
-     * @minimum 0
-     * @maximum 1440
-     */
+   * @minimum 0
+   * @maximum 1440
+   */
   end: number;
 }

@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type TemplateStatus = typeof TemplateStatus[keyof typeof TemplateStatus];
-
+export type TemplateStatus = (typeof TemplateStatus)[keyof typeof TemplateStatus];
 
 export const TemplateStatus = {
   pending: 'pending',

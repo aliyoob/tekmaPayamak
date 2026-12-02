@@ -6,14 +6,14 @@
 export interface AdjustmentCreate {
   tenantId: string;
   /**
-     * Rial; non-zero; negative = debit.
-     * @minimum -1000000000000
-     * @maximum 1000000000000
-     */
+   * Rial; non-zero; negative = debit.
+   * @minimum -1000000000000
+   * @maximum 1000000000000
+   */
   amount: number;
   /**
-     * @minLength 5
-     * @maxLength 1000
-     */
+   * @minLength 5
+   * @maxLength 1000
+   */
   reason: string;
 }

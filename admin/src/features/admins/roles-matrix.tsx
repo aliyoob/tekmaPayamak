@@ -43,7 +43,11 @@ export function RolesMatrix({ roles, isLoading, error, onRetry }: { roles: Role[
                 const has = r.permissions.includes(p);
                 return (
                   <TableCell key={r.name} className="text-center">
-                    {has ? <CheckIcon className="mx-auto size-4 text-success" aria-label="دارد" /> : <MinusIcon className="mx-auto size-4 text-muted-foreground/40" aria-label="ندارد" />}
+                    {has ? (
+                      <CheckIcon className="mx-auto size-4 text-success" aria-label="دارد" />
+                    ) : (
+                      <MinusIcon className="mx-auto size-4 text-muted-foreground/40" aria-label="ندارد" />
+                    )}
                   </TableCell>
                 );
               })}

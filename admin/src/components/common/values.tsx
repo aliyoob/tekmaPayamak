@@ -40,11 +40,25 @@ export function Money({ rial, signed, className }: { rial: number | null | undef
   );
 }
 
-export function DateTime({ value, dateOnly, relative, className }: { value: string | null | undefined; dateOnly?: boolean; relative?: boolean; className?: string }) {
+export function DateTime({
+  value,
+  dateOnly,
+  relative,
+  className,
+}: {
+  value: string | null | undefined;
+  dateOnly?: boolean;
+  relative?: boolean;
+  className?: string;
+}) {
   if (!value) return <span className="text-muted-foreground">—</span>;
   const text = relative ? formatRelative(value) : dateOnly ? formatDate(value) : formatDateTime(value);
   return (
-    <time dateTime={value} title={`${formatLongDate(value)}، ${formatDateTime(value).split('، ')[1] ?? ''}`} className={cn('tabular-nums whitespace-nowrap', className)}>
+    <time
+      dateTime={value}
+      title={`${formatLongDate(value)}، ${formatDateTime(value).split('، ')[1] ?? ''}`}
+      className={cn('tabular-nums whitespace-nowrap', className)}
+    >
       {text}
     </time>
   );

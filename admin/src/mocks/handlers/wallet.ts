@@ -61,14 +61,24 @@ export const walletHandlers = [
 
   route<{ tenantId: string }>('get', '/tenants/:tenantId/holds', 'wallet.read', ({ params, url }) => {
     const status = url.searchParams.get('status');
-    return json(paginate(db.holds.filter((h) => h.tenantId === params.tenantId && (!status || h.status === status)), url));
+    return json(
+      paginate(
+        db.holds.filter((h) => h.tenantId === params.tenantId && (!status || h.status === status)),
+        url,
+      ),
+    );
   }),
 
   // ------------------------------------------------------------ top-ups
   route('get', '/topups', 'wallet.read', ({ url }) => {
     const tenantId = url.searchParams.get('tenantId');
     const status = url.searchParams.get('status');
-    return json(paginate(db.topups.filter((t) => (!tenantId || t.tenantId === tenantId) && (!status || t.status === status)), url));
+    return json(
+      paginate(
+        db.topups.filter((t) => (!tenantId || t.tenantId === tenantId) && (!status || t.status === status)),
+        url,
+      ),
+    );
   }),
 
   route<Record<string, never>, TopupCreate>('post', '/topups', 'wallet.topup.create', ({ admin, body, request }) =>
@@ -149,7 +159,12 @@ export const walletHandlers = [
   route('get', '/adjustments', 'wallet.read', ({ url }) => {
     const tenantId = url.searchParams.get('tenantId');
     const status = url.searchParams.get('status');
-    return json(paginate(db.adjustments.filter((a) => (!tenantId || a.tenantId === tenantId) && (!status || a.status === status)), url));
+    return json(
+      paginate(
+        db.adjustments.filter((a) => (!tenantId || a.tenantId === tenantId) && (!status || a.status === status)),
+        url,
+      ),
+    );
   }),
 
   route<Record<string, never>, AdjustmentCreate>('post', '/adjustments', 'wallet.adjust.create', ({ admin, body, request }) =>

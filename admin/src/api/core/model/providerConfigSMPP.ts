@@ -12,75 +12,75 @@ import type { ProviderConfigSMPPKind } from './providerConfigSMPPKind';
 export interface ProviderConfigSMPP {
   kind: ProviderConfigSMPPKind;
   /**
-     * Hostname or IP. Endpoint-identifying.
-     * @minLength 1
-     * @maxLength 253
-     */
+   * Hostname or IP. Endpoint-identifying.
+   * @minLength 1
+   * @maxLength 253
+   */
   host: string;
   /**
-     * Endpoint-identifying.
-     * @minimum 1
-     * @maximum 65535
-     */
+   * Endpoint-identifying.
+   * @minimum 1
+   * @maximum 65535
+   */
   port: number;
   /**
-     * Bind system_id. Endpoint-identifying.
-     * @minLength 1
-     * @maxLength 15
-     */
+   * Bind system_id. Endpoint-identifying.
+   * @minLength 1
+   * @maxLength 15
+   */
   systemId: string;
   /** @maxLength 12 */
   systemType?: string;
   /** `trx` = transceiver binds; `tx_rx` = separate transmitter and receiver binds. */
   bindType?: ProviderConfigSMPPBindType;
   /**
-     * Parallel binds (per direction for tx_rx).
-     * @minimum 1
-     * @maximum 16
-     */
+   * Parallel binds (per direction for tx_rx).
+   * @minimum 1
+   * @maximum 16
+   */
   binds?: number;
   /**
-     * Max submit_sm per second across all binds.
-     * @minimum 1
-     * @maximum 10000
-     */
+   * Max submit_sm per second across all binds.
+   * @minimum 1
+   * @maximum 10000
+   */
   tps?: number;
   /**
-     * Max unacknowledged PDUs per bind.
-     * @minimum 1
-     * @maximum 1000
-     */
+   * Max unacknowledged PDUs per bind.
+   * @minimum 1
+   * @maximum 1000
+   */
   windowSize?: number;
   /**
-     * @minimum 5
-     * @maximum 300
-     */
+   * @minimum 5
+   * @maximum 300
+   */
   enquireLinkSeconds?: number;
   /**
-     * @minimum 0
-     * @maximum 6
-     */
+   * @minimum 0
+   * @maximum 6
+   */
   sourceTon?: number;
   /**
-     * @minimum 0
-     * @maximum 18
-     */
+   * @minimum 0
+   * @maximum 18
+   */
   sourceNpi?: number;
   /**
-     * @minimum 0
-     * @maximum 6
-     */
+   * @minimum 0
+   * @maximum 6
+   */
   destTon?: number;
   /**
-     * @minimum 0
-     * @maximum 18
-     */
+   * @minimum 0
+   * @maximum 18
+   */
   destNpi?: number;
   /** Long-message mode: 8-bit or 16-bit UDH reference, SAR TLVs, or message_payload. */
   concatMode?: ProviderConfigSMPPConcatMode;
   /**
-     * Free text, e.g. which egress IP/VPN the operator whitelisted.
-     * @maxLength 500
-     */
+   * Free text, e.g. which egress IP/VPN the operator whitelisted.
+   * @maxLength 500
+   */
   egressNote?: string;
 }

@@ -62,10 +62,38 @@ export function Dashboard() {
   const providers = useListProviderAccounts(undefined, { query: { enabled: can('providers.read') } });
 
   const queues = [
-    can('tenants.read') && { key: 'kyc', title: 'احراز هویت در انتظار بررسی', href: '/tenants?kycStatus=pending', icon: UserCheckIcon, q: kyc, hint: 'مدارک بارگذاری‌شده‌ای که تصمیم می‌خواهند.' },
-    can('wallet.read') && { key: 'topups', title: 'شارژهای در انتظار تأیید', href: '/topups', icon: WalletIcon, q: topups, hint: 'تأیید با ادمینی غیر از ثبت‌کننده (چهارچشم).' },
-    can('wallet.read') && { key: 'adj', title: 'اصلاحیه‌های در انتظار تأیید', href: '/adjustments', icon: ReceiptIcon, q: adjustments, hint: 'افزایش یا کسر دستی موجودی.' },
-    can('templates.read') && { key: 'tpl', title: 'الگوهای در انتظار بازبینی', href: '/templates', icon: FileCheck2Icon, q: templates, hint: 'الگوهای OTP و متنی مشتریان.' },
+    can('tenants.read') && {
+      key: 'kyc',
+      title: 'احراز هویت در انتظار بررسی',
+      href: '/tenants?kycStatus=pending',
+      icon: UserCheckIcon,
+      q: kyc,
+      hint: 'مدارک بارگذاری‌شده‌ای که تصمیم می‌خواهند.',
+    },
+    can('wallet.read') && {
+      key: 'topups',
+      title: 'شارژهای در انتظار تأیید',
+      href: '/topups',
+      icon: WalletIcon,
+      q: topups,
+      hint: 'تأیید با ادمینی غیر از ثبت‌کننده (چهارچشم).',
+    },
+    can('wallet.read') && {
+      key: 'adj',
+      title: 'اصلاحیه‌های در انتظار تأیید',
+      href: '/adjustments',
+      icon: ReceiptIcon,
+      q: adjustments,
+      hint: 'افزایش یا کسر دستی موجودی.',
+    },
+    can('templates.read') && {
+      key: 'tpl',
+      title: 'الگوهای در انتظار بازبینی',
+      href: '/templates',
+      icon: FileCheck2Icon,
+      q: templates,
+      hint: 'الگوهای OTP و متنی مشتریان.',
+    },
   ].filter(Boolean) as { key: string; title: string; href: string; icon: LucideIcon; q: typeof kyc | typeof topups; hint: string }[];
 
   return (
@@ -105,8 +133,14 @@ export function Dashboard() {
                     </CardHeader>
                     <CardContent className="flex flex-col gap-2 text-sm">
                       <div className="flex flex-wrap gap-1.5">
-                        {p.status === 'disabled' ? <StatusBadge tone="neutral">غیرفعال</StatusBadge> : <StatusBadge tone={circuitStateTone[p.circuit ?? 'closed']}>{circuitStateLabel[p.circuit ?? 'closed']}</StatusBadge>}
-                        {p.lastCheck && <StatusBadge tone={p.lastCheck.ok ? 'success' : 'danger'}>{p.lastCheck.ok ? 'آزمون موفق' : 'آزمون ناموفق'}</StatusBadge>}
+                        {p.status === 'disabled' ? (
+                          <StatusBadge tone="neutral">غیرفعال</StatusBadge>
+                        ) : (
+                          <StatusBadge tone={circuitStateTone[p.circuit ?? 'closed']}>{circuitStateLabel[p.circuit ?? 'closed']}</StatusBadge>
+                        )}
+                        {p.lastCheck && (
+                          <StatusBadge tone={p.lastCheck.ok ? 'success' : 'danger'}>{p.lastCheck.ok ? 'آزمون موفق' : 'آزمون ناموفق'}</StatusBadge>
+                        )}
                       </div>
                       <div className="flex justify-between text-muted-foreground">
                         <span>اعتبار</span>

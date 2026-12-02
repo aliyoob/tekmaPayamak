@@ -31,7 +31,10 @@ import { ProviderAccountsOrderSelect, useProviderAccountsMap } from './provider-
 
 const lineSchema = z
   .object({
-    number: z.string().transform((v) => toEnglishDigits(v).replace(/\s/g, '')).pipe(z.string().regex(/^\d{3,20}$/, 'فقط رقم، بین ۳ تا ۲۰ رقم.')),
+    number: z
+      .string()
+      .transform((v) => toEnglishDigits(v).replace(/\s/g, ''))
+      .pipe(z.string().regex(/^\d{3,20}$/, 'فقط رقم، بین ۳ تا ۲۰ رقم.')),
     type: z.enum(['sms', 'voice']),
     class: z.enum(['advertising', 'service', 'otp']),
     status: z.enum(['active', 'inactive', 'expired']),
@@ -69,6 +72,8 @@ export function LineForm({ line, onDone }: { line?: Line; onDone: () => void }) 
   const [unmatched, setUnmatched] = useState<ReturnType<typeof applyFieldErrors>>([]);
   const p = useId();
   const e = form.formState.errors;
+  // Read during render: react-hook-form only tracks dirtyFields once subscribed (PATCH sends only these).
+  const { dirtyFields } = form.formState;
   const type = useWatch({ control: form.control, name: 'type' });
 
   const onSuccess = (l: Line) => {
@@ -80,7 +85,7 @@ export function LineForm({ line, onDone }: { line?: Line; onDone: () => void }) 
 
   const submit = form.handleSubmit((v) => {
     if (line) {
-      const patch = buildPatch(v, form.formState.dirtyFields, { nullable: ['expiresAt', 'note'], transform: { note: (n: string) => n.trim() } });
+      const patch = buildPatch(v, dirtyFields, { nullable: ['expiresAt', 'note'], transform: { note: (n: string) => n.trim() } });
       delete patch.number;
       delete patch.type;
       if (!Object.keys(patch).length) return onDone();
@@ -359,10 +364,13 @@ export function SyncLinesForm({ initialAccountId, onDone }: { initialAccountId?:
       ) : (
         <div className="grid gap-4 sm:grid-cols-2">
           <FormField label="حساب ارائه‌دهنده" htmlFor={`${p}-acc`} description="حساب‌های SMPP فقط در درگاه ساخته می‌شوند و از اینجا همگام نمی‌شوند.">
-            <Select value={accountId} onValueChange={(v) => {
-              setAccountId(v);
-              sync.reset();
-            }}>
+            <Select
+              value={accountId}
+              onValueChange={(v) => {
+                setAccountId(v);
+                sync.reset();
+              }}
+            >
               <SelectTrigger id={`${p}-acc`} className="w-full">
                 <SelectValue placeholder="انتخاب کنید" />
               </SelectTrigger>

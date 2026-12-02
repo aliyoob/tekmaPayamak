@@ -93,7 +93,11 @@ export function DataTable<T>({
                 ))}
           </TableBody>
         </Table>
-        {isLoading && <span className="sr-only" role="status">در حال بارگذاری…</span>}
+        {isLoading && (
+          <span className="sr-only" role="status">
+            در حال بارگذاری…
+          </span>
+        )}
       </div>
       {!isLoading && (data?.length ?? 0) === 0 && <EmptyState title={emptyTitle} description={emptyDescription} />}
       {footer}

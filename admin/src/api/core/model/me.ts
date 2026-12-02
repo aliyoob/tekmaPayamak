@@ -12,9 +12,9 @@ export interface Me {
   /** Send as X-CSRF-Token on every non-GET request. */
   csrfToken: string;
   /**
-     * True while the session was opened with a temporary password. The UI
-     * must show only the change-password screen; every operation outside
-     * /auth/* returns 403 `password_change_required`.
-     */
+   * True while the session was opened with a temporary password. The UI
+   * must show only the change-password screen; every operation outside
+   * /auth/* returns 403 `password_change_required`.
+   */
   mustChangePassword: boolean;
 }

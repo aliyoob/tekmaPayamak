@@ -6,8 +6,7 @@
 /**
  * `trx` = transceiver binds; `tx_rx` = separate transmitter and receiver binds.
  */
-export type ProviderConfigSMPPBindType = typeof ProviderConfigSMPPBindType[keyof typeof ProviderConfigSMPPBindType];
-
+export type ProviderConfigSMPPBindType = (typeof ProviderConfigSMPPBindType)[keyof typeof ProviderConfigSMPPBindType];
 
 export const ProviderConfigSMPPBindType = {
   trx: 'trx',

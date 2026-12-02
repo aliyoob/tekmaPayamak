@@ -6,8 +6,7 @@
 /**
  * open = funds reserved; closed = fully captured/released or ReleaseRemaining called.
  */
-export type HoldStatus = typeof HoldStatus[keyof typeof HoldStatus];
-
+export type HoldStatus = (typeof HoldStatus)[keyof typeof HoldStatus];
 
 export const HoldStatus = {
   open: 'open',

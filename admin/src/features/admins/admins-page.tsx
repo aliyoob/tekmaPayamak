@@ -75,11 +75,13 @@ function AdminForm({ admin, onCreated, onDone }: { admin?: Admin; onCreated: (pa
   const [unmatched, setUnmatched] = useState<ReturnType<typeof applyFieldErrors>>([]);
   const p = useId();
   const e = form.formState.errors;
+  // Read during render: react-hook-form only tracks dirtyFields once subscribed (PATCH sends only these).
+  const { dirtyFields } = form.formState;
   const onError = (err: unknown) => setUnmatched(applyFieldErrors(err, form.setError, { fields: ['name', 'email', 'mobile', 'roles', 'status'] }));
 
   const submit = form.handleSubmit((v) => {
     if (admin) {
-      const patch = buildPatch(v, form.formState.dirtyFields, {
+      const patch = buildPatch(v, dirtyFields, {
         nullable: ['mobile'],
         transform: { mobile: (m: string) => (m.trim() ? normalizeMobile(m) : null), name: (n: string) => n.trim() },
       });
@@ -128,7 +130,11 @@ function AdminForm({ admin, onCreated, onDone }: { admin?: Admin; onCreated: (pa
             control={form.control}
             name="status"
             render={({ field }) => (
-              <FormField label="وضعیت" htmlFor={`${p}-s`} description={self ? 'وضعیت خودتان را نمی‌توانید تغییر دهید.' : admin.status === 'locked' ? 'انتخاب «فعال» قفل را باز می‌کند.' : undefined}>
+              <FormField
+                label="وضعیت"
+                htmlFor={`${p}-s`}
+                description={self ? 'وضعیت خودتان را نمی‌توانید تغییر دهید.' : admin.status === 'locked' ? 'انتخاب «فعال» قفل را باز می‌کند.' : undefined}
+              >
                 <Select value={field.value} onValueChange={field.onChange} disabled={self}>
                   <SelectTrigger id={`${p}-s`} className="w-full">
                     <SelectValue />
@@ -245,7 +251,14 @@ export function AdminsPage() {
     },
     {
       header: 'آخرین ورود',
-      cell: ({ row }) => (row.original.lastLoginAt ? <span title={formatDateTime(row.original.lastLoginAt)}><DateTime value={row.original.lastLoginAt} relative /></span> : <span className="text-muted-foreground">هرگز</span>),
+      cell: ({ row }) =>
+        row.original.lastLoginAt ? (
+          <span title={formatDateTime(row.original.lastLoginAt)}>
+            <DateTime value={row.original.lastLoginAt} relative />
+          </span>
+        ) : (
+          <span className="text-muted-foreground">هرگز</span>
+        ),
       meta: { className: 'hidden md:table-cell' },
     },
     {
@@ -324,7 +337,16 @@ export function AdminsPage() {
         error={list.error}
         onRetry={() => void list.refetch()}
         getRowId={(a) => a.id}
-        footer={<CursorPager page={pager.page} hasPrev={pager.hasPrev} nextCursor={list.data?.nextCursor} onPrev={pager.prev} onNext={pager.next} isFetching={list.isFetching} />}
+        footer={
+          <CursorPager
+            page={pager.page}
+            hasPrev={pager.hasPrev}
+            nextCursor={list.data?.nextCursor}
+            onPrev={pager.prev}
+            onNext={pager.next}
+            isFetching={list.isFetching}
+          />
+        }
       />
       <Dialog open={!!dialog} onOpenChange={(o) => !o && setDialog(null)}>
         <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-2xl">
@@ -383,7 +405,8 @@ export function AdminsPage() {
             setConfirm(null);
           };
           if (confirm.kind === 'totp') resetTotp.mutate({ adminId: a.id }, { onSuccess: () => (toast.success('TOTP بازنشانی شد.'), done()) });
-          else if (confirm.kind === 'unlock') unlock.mutate({ adminId: a.id, data: { status: 'active' } }, { onSuccess: () => (toast.success('قفل باز شد.'), done()) });
+          else if (confirm.kind === 'unlock')
+            unlock.mutate({ adminId: a.id, data: { status: 'active' } }, { onSuccess: () => (toast.success('قفل باز شد.'), done()) });
           else
             resetPassword.mutate(
               { adminId: a.id },

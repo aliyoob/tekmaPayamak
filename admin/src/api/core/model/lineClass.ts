@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type LineClass = typeof LineClass[keyof typeof LineClass];
-
+export type LineClass = (typeof LineClass)[keyof typeof LineClass];
 
 export const LineClass = {
   advertising: 'advertising',

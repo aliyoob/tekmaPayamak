@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type ProviderConfigSMPPKind = typeof ProviderConfigSMPPKind[keyof typeof ProviderConfigSMPPKind];
-
+export type ProviderConfigSMPPKind = (typeof ProviderConfigSMPPKind)[keyof typeof ProviderConfigSMPPKind];
 
 export const ProviderConfigSMPPKind = {
   smpp: 'smpp',

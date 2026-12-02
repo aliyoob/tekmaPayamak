@@ -14,9 +14,7 @@ function tempPassword() {
 export const adminHandlers = [
   route('get', '/admins', 'admins.read', ({ url }) => {
     const q = url.searchParams.get('q')?.trim().toLowerCase();
-    const items = db.admins
-      .filter((a) => !q || a.name.toLowerCase().includes(q) || a.email.toLowerCase().includes(q))
-      .map(publicAdmin);
+    const items = db.admins.filter((a) => !q || a.name.toLowerCase().includes(q) || a.email.toLowerCase().includes(q)).map(publicAdmin);
     return json(paginate(items, url));
   }),
 

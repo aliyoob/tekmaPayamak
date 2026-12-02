@@ -8,9 +8,9 @@
  */
 export interface PriceListUpdate {
   /**
-     * @minLength 2
-     * @maxLength 100
-     */
+   * @minLength 2
+   * @maxLength 100
+   */
   name?: string;
   isDefault?: boolean;
 }

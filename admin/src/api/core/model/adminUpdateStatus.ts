@@ -6,8 +6,7 @@
 /**
  * `active` also unlocks a locked admin.
  */
-export type AdminUpdateStatus = typeof AdminUpdateStatus[keyof typeof AdminUpdateStatus];
-
+export type AdminUpdateStatus = (typeof AdminUpdateStatus)[keyof typeof AdminUpdateStatus];
 
 export const AdminUpdateStatus = {
   active: 'active',

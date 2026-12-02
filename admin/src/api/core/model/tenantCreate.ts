@@ -6,9 +6,9 @@ import type { TenantType } from './tenantType';
 
 export interface TenantCreate {
   /**
-     * @minLength 2
-     * @maxLength 200
-     */
+   * @minLength 2
+   * @maxLength 200
+   */
   name: string;
   type: TenantType;
   /** @pattern ^[0-9]{10,11}$ */

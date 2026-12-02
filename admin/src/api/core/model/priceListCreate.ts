@@ -6,9 +6,9 @@ import type { PriceItem } from './priceItem';
 
 export interface PriceListCreate {
   /**
-     * @minLength 2
-     * @maxLength 100
-     */
+   * @minLength 2
+   * @maxLength 100
+   */
   name: string;
   isDefault?: boolean;
   /** Of version 1; default now. */

@@ -17,7 +17,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "generate": "orval --config orval.config.ts && prettier --write --log-level warn src/api/core",
-    "msw:init": "msw init public --save=false"
+    "msw:init": "msw init public --save=false",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "dependencies": {
     "@hookform/resolvers": "7.0.10",

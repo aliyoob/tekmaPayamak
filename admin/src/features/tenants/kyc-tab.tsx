@@ -82,13 +82,7 @@ function UploadForm({ tenant }: { tenant: Tenant }) {
       }}
     >
       <FormField label="فایل مدرک" htmlFor={ids.file} description="JPEG، PNG یا PDF تا ۱۰ مگابایت" required>
-        <Input
-          ref={fileRef}
-          id={ids.file}
-          type="file"
-          accept={ACCEPT.join(',')}
-          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-        />
+        <Input ref={fileRef} id={ids.file} type="file" accept={ACCEPT.join(',')} onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
       </FormField>
       <FormField label="نوع مدرک" htmlFor={ids.type} required>
         <Select value={type} onValueChange={(v) => setType(v as KycDocumentType)}>
@@ -194,9 +188,7 @@ export function KycTab({ tenant }: { tenant: Tenant }) {
           <CardTitle className="flex items-center gap-2 text-base">
             وضعیت احراز هویت <StatusBadge tone={kycStatusTone[tenant.kycStatus]}>{kycStatusLabel[tenant.kycStatus]}</StatusBadge>
           </CardTitle>
-          <CardDescription>
-            تأیید KYC مشتری «در انتظار احراز هویت» را فعال می‌کند؛ لغو تأیید یک مشتری فعال، او را تعلیق می‌کند.
-          </CardDescription>
+          <CardDescription>تأیید KYC مشتری «در انتظار احراز هویت» را فعال می‌کند؛ لغو تأیید یک مشتری فعال، او را تعلیق می‌کند.</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <DetailGrid>
@@ -215,11 +207,7 @@ export function KycTab({ tenant }: { tenant: Tenant }) {
               <Button disabled={tenant.kycStatus !== 'pending'} onClick={() => setDecision('approve')}>
                 <CheckIcon /> تأیید احراز هویت
               </Button>
-              <Button
-                variant="destructive"
-                disabled={tenant.kycStatus !== 'pending' && tenant.kycStatus !== 'verified'}
-                onClick={() => setDecision('reject')}
-              >
+              <Button variant="destructive" disabled={tenant.kycStatus !== 'pending' && tenant.kycStatus !== 'verified'} onClick={() => setDecision('reject')}>
                 <XIcon /> {verified ? 'لغو تأیید' : 'رد مدارک'}
               </Button>
             </div>

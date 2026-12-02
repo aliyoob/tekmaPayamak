@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type LineType = typeof LineType[keyof typeof LineType];
-
+export type LineType = (typeof LineType)[keyof typeof LineType];
 
 export const LineType = {
   sms: 'sms',

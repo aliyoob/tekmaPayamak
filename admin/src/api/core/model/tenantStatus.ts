@@ -8,8 +8,7 @@
  * kycStatus verified); suspended = blocked by an admin; closed =
  * terminated.
  */
-export type TenantStatus = typeof TenantStatus[keyof typeof TenantStatus];
-
+export type TenantStatus = (typeof TenantStatus)[keyof typeof TenantStatus];
 
 export const TenantStatus = {
   pending_kyc: 'pending_kyc',

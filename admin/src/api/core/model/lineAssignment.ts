@@ -5,9 +5,9 @@
 
 export interface LineAssignment {
   /**
-     * Dedicated tenant; null = not dedicated.
-     * @nullable
-     */
+   * Dedicated tenant; null = not dedicated.
+   * @nullable
+   */
   tenantId: string | null;
   /** Shared pool; requires tenantId null. */
   shared: boolean;

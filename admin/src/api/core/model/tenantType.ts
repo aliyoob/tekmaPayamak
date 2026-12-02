@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type TenantType = typeof TenantType[keyof typeof TenantType];
-
+export type TenantType = (typeof TenantType)[keyof typeof TenantType];
 
 export const TenantType = {
   individual: 'individual',

@@ -53,7 +53,8 @@ export const lineHandlers = [
     const l = db.lines.find((x) => x.id === params.lineId);
     if (!l) return problem(404, 'not_found');
     if (l.type === 'voice' && body.inbound === true) return validation([{ field: 'inbound', code: 'not_allowed', message: 'voice lines cannot be inbound' }]);
-    if (body.providerAccountIds && body.providerAccountIds.length === 0) return validation([{ field: 'providerAccountIds', code: 'required', message: 'min 1' }]);
+    if (body.providerAccountIds && body.providerAccountIds.length === 0)
+      return validation([{ field: 'providerAccountIds', code: 'required', message: 'min 1' }]);
     const before = { ...l };
     applyPatch(l, body, ['class', 'status', 'inbound', 'providerAccountIds', 'expiresAt', 'note']);
     audit(admin, 'line.update', 'line', l.id, before, { ...l });
@@ -72,37 +73,58 @@ export const lineHandlers = [
     return json(l);
   }),
 
-  route<{ providerAccountId: string }, LineSyncRequest>('post', '/provider-accounts/:providerAccountId/sync-lines', 'lines.write', ({ admin, params, body }) => {
-    const acc = db.providerAccounts.find((a) => a.id === params.providerAccountId);
-    if (!acc) return problem(404, 'not_found');
-    if (acc.kind === 'smpp') return problem(409, 'gateway_only');
-    if (acc.kind === 'pishgamrayan_smart') return problem(422, 'not_supported');
-    const upstream = [
-      { number: '50004000' + String(Math.floor(Math.random() * 9000 + 1000)), type: 'sms' as const },
-      { number: '3000' + String(Math.floor(Math.random() * 9000 + 1000)), type: 'sms' as const },
-      ...db.lines.filter((l) => l.providerAccountIds.includes(acc.id)).slice(0, 5).map((l) => ({ number: l.number, type: l.type })),
-    ];
-    const result: LineSyncResult = { providerAccountId: acc.id, dryRun: !!body.dryRun, created: [], linked: [], missing: [], unchanged: 0 };
-    for (const u of upstream) {
-      const existing = db.lines.find((l) => l.number === u.number);
-      if (!existing) {
-        const id = body.dryRun ? null : newId();
-        result.created.push({ ...u, lineId: id });
-        if (!body.dryRun) {
-          db.lines.unshift({ id: id!, number: u.number, type: u.type, class: body.defaultClass, status: 'inactive', tenantId: null, shared: false, inbound: u.type === 'sms', providerAccountIds: [acc.id], expiresAt: null, note: null, createdAt: nowIso() });
+  route<{ providerAccountId: string }, LineSyncRequest>(
+    'post',
+    '/provider-accounts/:providerAccountId/sync-lines',
+    'lines.write',
+    ({ admin, params, body }) => {
+      const acc = db.providerAccounts.find((a) => a.id === params.providerAccountId);
+      if (!acc) return problem(404, 'not_found');
+      if (acc.kind === 'smpp') return problem(409, 'gateway_only');
+      if (acc.kind === 'pishgamrayan_smart') return problem(422, 'not_supported');
+      const upstream = [
+        { number: '50004000' + String(Math.floor(Math.random() * 9000 + 1000)), type: 'sms' as const },
+        { number: '3000' + String(Math.floor(Math.random() * 9000 + 1000)), type: 'sms' as const },
+        ...db.lines
+          .filter((l) => l.providerAccountIds.includes(acc.id))
+          .slice(0, 5)
+          .map((l) => ({ number: l.number, type: l.type })),
+      ];
+      const result: LineSyncResult = { providerAccountId: acc.id, dryRun: !!body.dryRun, created: [], linked: [], missing: [], unchanged: 0 };
+      for (const u of upstream) {
+        const existing = db.lines.find((l) => l.number === u.number);
+        if (!existing) {
+          const id = body.dryRun ? null : newId();
+          result.created.push({ ...u, lineId: id });
+          if (!body.dryRun) {
+            db.lines.unshift({
+              id: id!,
+              number: u.number,
+              type: u.type,
+              class: body.defaultClass,
+              status: 'inactive',
+              tenantId: null,
+              shared: false,
+              inbound: u.type === 'sms',
+              providerAccountIds: [acc.id],
+              expiresAt: null,
+              note: null,
+              createdAt: nowIso(),
+            });
+          }
+        } else if (!existing.providerAccountIds.includes(acc.id)) {
+          result.linked.push({ ...u, lineId: existing.id });
+          if (!body.dryRun) existing.providerAccountIds.push(acc.id);
+        } else {
+          result.unchanged += 1;
         }
-      } else if (!existing.providerAccountIds.includes(acc.id)) {
-        result.linked.push({ ...u, lineId: existing.id });
-        if (!body.dryRun) existing.providerAccountIds.push(acc.id);
-      } else {
-        result.unchanged += 1;
       }
-    }
-    const listed = new Set(upstream.map((u) => u.number));
-    for (const l of db.lines.filter((x) => x.providerAccountIds.includes(acc.id) && !listed.has(x.number)).slice(0, 3)) {
-      result.missing.push({ number: l.number, type: l.type, lineId: l.id });
-    }
-    if (!body.dryRun) audit(admin, 'line.sync', 'provider_account', acc.id, null, { created: result.created.length, linked: result.linked.length });
-    return json(result);
-  }),
+      const listed = new Set(upstream.map((u) => u.number));
+      for (const l of db.lines.filter((x) => x.providerAccountIds.includes(acc.id) && !listed.has(x.number)).slice(0, 3)) {
+        result.missing.push({ number: l.number, type: l.type, lineId: l.id });
+      }
+      if (!body.dryRun) audit(admin, 'line.sync', 'provider_account', acc.id, null, { created: result.created.length, linked: result.linked.length });
+      return json(result);
+    },
+  ),
 ];

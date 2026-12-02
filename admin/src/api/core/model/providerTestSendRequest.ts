@@ -9,8 +9,8 @@ export interface ProviderTestSendRequest {
   /** Must be one of settings.alertMobiles (team numbers). */
   recipient: string;
   /**
-     * @minLength 1
-     * @maxLength 1000
-     */
+   * @minLength 1
+   * @maxLength 1000
+   */
   body: string;
 }

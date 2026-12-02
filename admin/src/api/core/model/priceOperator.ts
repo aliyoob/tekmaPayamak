@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type PriceOperator = typeof PriceOperator[keyof typeof PriceOperator];
-
+export type PriceOperator = (typeof PriceOperator)[keyof typeof PriceOperator];
 
 export const PriceOperator = {
   any: 'any',

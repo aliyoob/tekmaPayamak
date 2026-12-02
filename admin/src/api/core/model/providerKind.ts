@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type ProviderKind = typeof ProviderKind[keyof typeof ProviderKind];
-
+export type ProviderKind = (typeof ProviderKind)[keyof typeof ProviderKind];
 
 export const ProviderKind = {
   pishgamrayan_ws: 'pishgamrayan_ws',

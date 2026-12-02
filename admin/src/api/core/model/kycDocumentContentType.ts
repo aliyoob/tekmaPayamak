@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type KycDocumentContentType = typeof KycDocumentContentType[keyof typeof KycDocumentContentType];
-
+export type KycDocumentContentType = (typeof KycDocumentContentType)[keyof typeof KycDocumentContentType];
 
 export const KycDocumentContentType = {
   'image/jpeg': 'image/jpeg',

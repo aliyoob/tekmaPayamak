@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type PriceLineClass = typeof PriceLineClass[keyof typeof PriceLineClass];
-
+export type PriceLineClass = (typeof PriceLineClass)[keyof typeof PriceLineClass];
 
 export const PriceLineClass = {
   any: 'any',

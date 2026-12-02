@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type TemplateKind = typeof TemplateKind[keyof typeof TemplateKind];
-
+export type TemplateKind = (typeof TemplateKind)[keyof typeof TemplateKind];
 
 export const TemplateKind = {
   otp: 'otp',

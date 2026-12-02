@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type StoredFileContentType = typeof StoredFileContentType[keyof typeof StoredFileContentType];
-
+export type StoredFileContentType = (typeof StoredFileContentType)[keyof typeof StoredFileContentType];
 
 export const StoredFileContentType = {
   'image/jpeg': 'image/jpeg',

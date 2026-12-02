@@ -6,8 +6,7 @@
 /**
  * `totp_enroll` on first login or after reset-totp; otherwise `totp_verify`.
  */
-export type LoginChallengeNext = typeof LoginChallengeNext[keyof typeof LoginChallengeNext];
-
+export type LoginChallengeNext = (typeof LoginChallengeNext)[keyof typeof LoginChallengeNext];
 
 export const LoginChallengeNext = {
   totp_verify: 'totp_verify',

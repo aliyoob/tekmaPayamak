@@ -17,35 +17,35 @@ import type { ProviderConfigFakeReject } from './providerConfigFakeReject';
 export interface ProviderConfigFake {
   kind: ProviderConfigFakeKind;
   /**
-     * DLR polls report DELIVERED for every recipient that is not yet
-     * final once `autoDeliverAfter` has passed since its submit.
-     * Without it, accepted messages stay SUBMITTED unless a test
-     * scripts a status.
-     */
+   * DLR polls report DELIVERED for every recipient that is not yet
+   * final once `autoDeliverAfter` has passed since its submit.
+   * Without it, accepted messages stay SUBMITTED unless a test
+   * scripts a status.
+   */
   autoDeliver?: boolean;
   /** Go duration (time.ParseDuration, e.g. `10s`, `1m30s`); must not be negative. */
   autoDeliverAfter?: string;
   /**
-     * Recipients the fake refuses at submit: canonical MSISDN
-     * (`989XXXXXXXXX`, matched exactly, not normalized; any other key
-     * → 422 `invalid_config`) → the final rejection status reported
-     * for it. Entries are added to the running instance's scripts;
-     * numbers not listed keep theirs.
-     */
+   * Recipients the fake refuses at submit: canonical MSISDN
+   * (`989XXXXXXXXX`, matched exactly, not normalized; any other key
+   * → 422 `invalid_config`) → the final rejection status reported
+   * for it. Entries are added to the running instance's scripts;
+   * numbers not listed keep theirs.
+   */
   reject?: ProviderConfigFakeReject;
   /**
-     * Capabilities.MaxRecipientsPerCall; 0 = no limit.
-     * @minimum 0
-     */
+   * Capabilities.MaxRecipientsPerCall; 0 = no limit.
+   * @minimum 0
+   */
   maxRecipientsPerCall?: number;
   /**
-     * Capabilities.MaxTotalParts (sum of SMS parts over all recipients of one call); 0 = no limit.
-     * @minimum 0
-     */
+   * Capabilities.MaxTotalParts (sum of SMS parts over all recipients of one call); 0 = no limit.
+   * @minimum 0
+   */
   maxTotalParts?: number;
   /**
-     * Maximum MO messages per inbound page (the rest are reported as truncated); 0 = no limit.
-     * @minimum 0
-     */
+   * Maximum MO messages per inbound page (the rest are reported as truncated); 0 = no limit.
+   * @minimum 0
+   */
   inboundPageSize?: number;
 }

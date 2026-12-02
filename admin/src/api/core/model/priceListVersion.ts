@@ -8,9 +8,9 @@ export interface PriceListVersion {
   id: string;
   priceListId: string;
   /**
-     * Increases by one per new version of the list.
-     * @minimum 1
-     */
+   * Increases by one per new version of the list.
+   * @minimum 1
+   */
   version: number;
   effectiveFrom: string;
   items: PriceItem[];

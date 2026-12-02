@@ -43,7 +43,10 @@ const holdColumns: ColumnDef<Hold>[] = [
   { header: 'کسرشده', cell: ({ row }) => <Money rial={row.original.captured} />, meta: { className: 'hidden sm:table-cell' } },
   { header: 'آزادشده', cell: ({ row }) => <Money rial={row.original.released} />, meta: { className: 'hidden sm:table-cell' } },
   { header: 'مانده', cell: ({ row }) => <Money rial={row.original.remaining} /> },
-  { header: 'وضعیت', cell: ({ row }) => <StatusBadge tone={row.original.status === 'open' ? 'warning' : 'neutral'}>{holdStatusLabel[row.original.status]}</StatusBadge> },
+  {
+    header: 'وضعیت',
+    cell: ({ row }) => <StatusBadge tone={row.original.status === 'open' ? 'warning' : 'neutral'}>{holdStatusLabel[row.original.status]}</StatusBadge>,
+  },
 ];
 
 function LedgerSection({ tenantId }: { tenantId: string }) {
@@ -63,7 +66,16 @@ function LedgerSection({ tenantId }: { tenantId: string }) {
         onRetry={() => void q.refetch()}
         getRowId={(e) => e.id}
         emptyTitle="گردشی ثبت نشده است"
-        footer={<CursorPager page={pager.page} hasPrev={pager.hasPrev} nextCursor={q.data?.nextCursor} onPrev={pager.prev} onNext={pager.next} isFetching={q.isFetching} />}
+        footer={
+          <CursorPager
+            page={pager.page}
+            hasPrev={pager.hasPrev}
+            nextCursor={q.data?.nextCursor}
+            onPrev={pager.prev}
+            onNext={pager.next}
+            isFetching={q.isFetching}
+          />
+        }
       />
     </div>
   );
@@ -94,7 +106,16 @@ function HoldsSection({ tenantId }: { tenantId: string }) {
         onRetry={() => void q.refetch()}
         getRowId={(h) => h.id}
         emptyTitle={status === 'open' ? 'رزرو بازی وجود ندارد' : 'رزروی پیدا نشد'}
-        footer={<CursorPager page={pager.page} hasPrev={pager.hasPrev} nextCursor={q.data?.nextCursor} onPrev={pager.prev} onNext={pager.next} isFetching={q.isFetching} />}
+        footer={
+          <CursorPager
+            page={pager.page}
+            hasPrev={pager.hasPrev}
+            nextCursor={q.data?.nextCursor}
+            onPrev={pager.prev}
+            onNext={pager.next}
+            isFetching={q.isFetching}
+          />
+        }
       />
     </div>
   );

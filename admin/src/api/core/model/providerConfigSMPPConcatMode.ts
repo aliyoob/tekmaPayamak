@@ -6,8 +6,7 @@
 /**
  * Long-message mode: 8-bit or 16-bit UDH reference, SAR TLVs, or message_payload.
  */
-export type ProviderConfigSMPPConcatMode = typeof ProviderConfigSMPPConcatMode[keyof typeof ProviderConfigSMPPConcatMode];
-
+export type ProviderConfigSMPPConcatMode = (typeof ProviderConfigSMPPConcatMode)[keyof typeof ProviderConfigSMPPConcatMode];
 
 export const ProviderConfigSMPPConcatMode = {
   udh8: 'udh8',

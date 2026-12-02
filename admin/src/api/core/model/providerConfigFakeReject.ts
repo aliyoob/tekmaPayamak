@@ -11,4 +11,4 @@ import type { ProviderRejectionStatus } from './providerRejectionStatus';
  * for it. Entries are added to the running instance's scripts;
  * numbers not listed keep theirs.
  */
-export type ProviderConfigFakeReject = {[key: string]: ProviderRejectionStatus};
+export type ProviderConfigFakeReject = { [key: string]: ProviderRejectionStatus };

@@ -86,7 +86,14 @@ function VersionForm({ priceListId, base, onDone }: { priceListId: string; base?
       className="flex flex-col gap-4"
       onSubmit={form.handleSubmit((v) =>
         create.mutate(
-          { priceListId, data: { items: toPriceItems(v.rows), ...(v.effectiveFrom ? { effectiveFrom: v.effectiveFrom } : {}), ...(v.note.trim() ? { note: v.note.trim() } : {}) } },
+          {
+            priceListId,
+            data: {
+              items: toPriceItems(v.rows),
+              ...(v.effectiveFrom ? { effectiveFrom: v.effectiveFrom } : {}),
+              ...(v.note.trim() ? { note: v.note.trim() } : {}),
+            },
+          },
           {
             onSuccess: (ver) => {
               void queryClient.invalidateQueries({ queryKey: getListPriceListVersionsQueryKey(priceListId) });
@@ -111,8 +118,21 @@ function VersionForm({ priceListId, base, onDone }: { priceListId: string; base?
           control={form.control}
           name="effectiveFrom"
           render={({ field }) => (
-            <FormField label="شروع اعتبار" htmlFor={`${p}-ef`} error={e.effectiveFrom} description="خالی = همین حالا. نسخه‌ها تغییرناپذیرند؛ اشتباه را با نسخه تازه در همان زمان اصلاح کنید." className="sm:col-span-2">
-              <JalaliDateTimePicker id={`${p}-ef`} value={field.value} onChange={field.onChange} fromToday placeholder="همین حالا" invalid={!!e.effectiveFrom} />
+            <FormField
+              label="شروع اعتبار"
+              htmlFor={`${p}-ef`}
+              error={e.effectiveFrom}
+              description="خالی = همین حالا. نسخه‌ها تغییرناپذیرند؛ اشتباه را با نسخه تازه در همان زمان اصلاح کنید."
+              className="sm:col-span-2"
+            >
+              <JalaliDateTimePicker
+                id={`${p}-ef`}
+                value={field.value}
+                onChange={field.onChange}
+                fromToday
+                placeholder="همین حالا"
+                invalid={!!e.effectiveFrom}
+              />
             </FormField>
           )}
         />
@@ -136,7 +156,12 @@ function VersionForm({ priceListId, base, onDone }: { priceListId: string; base?
   );
 }
 
-const listSchema = z.object({ name: z.string().trim().min(2, 'دست‌کم ۲ نویسه.').max(100), isDefault: z.boolean(), effectiveFrom: effectiveFromSchema, rows: itemRowsSchema });
+const listSchema = z.object({
+  name: z.string().trim().min(2, 'دست‌کم ۲ نویسه.').max(100),
+  isDefault: z.boolean(),
+  effectiveFrom: effectiveFromSchema,
+  rows: itemRowsSchema,
+});
 type ListInput = z.input<typeof listSchema>;
 type ListValues = z.output<typeof listSchema>;
 
@@ -144,7 +169,10 @@ function CreateListForm({ onDone }: { onDone: () => void }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const tax = useCurrentTaxRate();
-  const form = useForm<ListInput, unknown, ListValues>({ resolver: zodResolver(listSchema), defaultValues: { name: '', isDefault: false, effectiveFrom: null, rows: [newRow()] } });
+  const form = useForm<ListInput, unknown, ListValues>({
+    resolver: zodResolver(listSchema),
+    defaultValues: { name: '', isDefault: false, effectiveFrom: null, rows: [newRow()] },
+  });
   const create = useCreatePriceList({ mutation: { meta: { inlineErrors: true } } });
   const p = useId();
   const e = form.formState.errors;
@@ -174,7 +202,13 @@ function CreateListForm({ onDone }: { onDone: () => void }) {
           control={form.control}
           name="isDefault"
           render={({ field }) => (
-            <FormField label="تعرفه پیش‌فرض" htmlFor={`${p}-d`} orientation="horizontal" className="rounded-lg border p-3" description="مشتریان بدون تعرفه اختصاصی">
+            <FormField
+              label="تعرفه پیش‌فرض"
+              htmlFor={`${p}-d`}
+              orientation="horizontal"
+              className="rounded-lg border p-3"
+              description="مشتریان بدون تعرفه اختصاصی"
+            >
               <Switch id={`${p}-d`} checked={field.value} onCheckedChange={field.onChange} />
             </FormField>
           )}
@@ -208,13 +242,16 @@ function CreateListForm({ onDone }: { onDone: () => void }) {
 
 const taxSchema = z.object({
   effectiveFrom: effectiveFromSchema,
-  vatPercent: z
-    .string()
-    .refine((v) => {
-      const n = parseLocalizedNumber(v);
-      return n !== null && n >= 0 && n <= 100 && Number.isInteger(Math.round(n * 100));
-    }, 'درصدی بین ۰ تا ۱۰۰ وارد کنید.'),
-  levyPerPart: z.number().int().min(0).nullable().refine((v) => v !== null, 'مبلغ عوارض را وارد کنید.'),
+  vatPercent: z.string().refine((v) => {
+    const n = parseLocalizedNumber(v);
+    return n !== null && n >= 0 && n <= 100 && Number.isInteger(Math.round(n * 100));
+  }, 'درصدی بین ۰ تا ۱۰۰ وارد کنید.'),
+  levyPerPart: z
+    .number()
+    .int()
+    .min(0)
+    .nullable()
+    .refine((v) => v !== null, 'مبلغ عوارض را وارد کنید.'),
   note: z.string().max(1000),
 });
 type TaxInput = z.input<typeof taxSchema>;
@@ -222,7 +259,10 @@ type TaxValues = z.output<typeof taxSchema>;
 
 function TaxRateForm({ onDone }: { onDone: () => void }) {
   const queryClient = useQueryClient();
-  const form = useForm<TaxInput, unknown, TaxValues>({ resolver: zodResolver(taxSchema), defaultValues: { effectiveFrom: null, vatPercent: '', levyPerPart: null, note: '' } });
+  const form = useForm<TaxInput, unknown, TaxValues>({
+    resolver: zodResolver(taxSchema),
+    defaultValues: { effectiveFrom: null, vatPercent: '', levyPerPart: null, note: '' },
+  });
   const create = useCreateTaxRate({ mutation: { meta: { inlineErrors: true } } });
   const p = useId();
   const e = form.formState.errors;
@@ -332,7 +372,16 @@ function TaxRatesSection() {
           error={q.error}
           onRetry={() => void q.refetch()}
           getRowId={(r) => r.id}
-          footer={<CursorPager page={pager.page} hasPrev={pager.hasPrev} nextCursor={q.data?.nextCursor} onPrev={pager.prev} onNext={pager.next} isFetching={q.isFetching} />}
+          footer={
+            <CursorPager
+              page={pager.page}
+              hasPrev={pager.hasPrev}
+              nextCursor={q.data?.nextCursor}
+              onPrev={pager.prev}
+              onNext={pager.next}
+              isFetching={q.isFetching}
+            />
+          }
         />
       </CardContent>
       <Dialog open={open} onOpenChange={setOpen}>
@@ -366,7 +415,11 @@ function PriceListsSection() {
         </Link>
       ),
     },
-    { header: 'نسخه در اعتبار', cell: ({ row }) => (row.original.effectiveVersion ? toPersianDigits(row.original.effectiveVersion) : <span className="text-muted-foreground">هنوز آغاز نشده</span>) },
+    {
+      header: 'نسخه در اعتبار',
+      cell: ({ row }) =>
+        row.original.effectiveVersion ? toPersianDigits(row.original.effectiveVersion) : <span className="text-muted-foreground">هنوز آغاز نشده</span>,
+    },
     { header: 'نسخه بعدی از', cell: ({ row }) => <DateTime value={row.original.nextEffectiveFrom} />, meta: { className: 'hidden sm:table-cell' } },
     { header: 'آخرین تغییر', cell: ({ row }) => <DateTime value={row.original.updatedAt} relative />, meta: { className: 'hidden md:table-cell' } },
   ];
@@ -392,7 +445,16 @@ function PriceListsSection() {
           error={q.error}
           onRetry={() => void q.refetch()}
           getRowId={(l) => l.id}
-          footer={<CursorPager page={pager.page} hasPrev={pager.hasPrev} nextCursor={q.data?.nextCursor} onPrev={pager.prev} onNext={pager.next} isFetching={q.isFetching} />}
+          footer={
+            <CursorPager
+              page={pager.page}
+              hasPrev={pager.hasPrev}
+              nextCursor={q.data?.nextCursor}
+              onPrev={pager.prev}
+              onNext={pager.next}
+              isFetching={q.isFetching}
+            />
+          }
         />
       </CardContent>
       <Dialog open={open} onOpenChange={setOpen}>
@@ -546,7 +608,8 @@ export function PriceListDetail({ priceListId }: { priceListId: string }) {
       />
       {tax && (
         <p className="text-sm text-muted-foreground">
-          ستون «با مالیات و عوارض» با نرخ جاری محاسبه شده است: مالیات {formatPercentFromBasisPoints(tax.vatBasisPoints)} و عوارض <Money rial={tax.levyPerPart} /> برای هر بخش پیامک.
+          ستون «با مالیات و عوارض» با نرخ جاری محاسبه شده است: مالیات {formatPercentFromBasisPoints(tax.vatBasisPoints)} و عوارض{' '}
+          <Money rial={tax.levyPerPart} /> برای هر بخش پیامک.
         </p>
       )}
       {l.effective ? (
@@ -581,7 +644,14 @@ export function PriceListDetail({ priceListId }: { priceListId: string }) {
               </CollapsibleContent>
             </Collapsible>
           ))}
-          <CursorPager page={pager.page} hasPrev={pager.hasPrev} nextCursor={versions.data?.nextCursor} onPrev={pager.prev} onNext={pager.next} isFetching={versions.isFetching} />
+          <CursorPager
+            page={pager.page}
+            hasPrev={pager.hasPrev}
+            nextCursor={versions.data?.nextCursor}
+            onPrev={pager.prev}
+            onNext={pager.next}
+            isFetching={versions.isFetching}
+          />
         </CardContent>
       </Card>
 

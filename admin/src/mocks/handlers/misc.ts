@@ -79,7 +79,16 @@ const pricingHandlers = [
     const now = nowIso();
     const list: MockPriceList = { id: newId(), name: body.name.trim(), isDefault: !!body.isDefault, createdAt: now, updatedAt: now };
     db.priceLists.push(list);
-    db.priceVersions.push({ id: newId(), priceListId: list.id, version: 1, effectiveFrom: body.effectiveFrom ?? now, items: body.items, note: null, createdBy: admin.id, createdAt: now });
+    db.priceVersions.push({
+      id: newId(),
+      priceListId: list.id,
+      version: 1,
+      effectiveFrom: body.effectiveFrom ?? now,
+      items: body.items,
+      note: null,
+      createdBy: admin.id,
+      createdAt: now,
+    });
     audit(admin, 'price_list.create', 'price_list', list.id, null, { name: list.name });
     return json(toPriceList(list), 201);
   }),
@@ -107,7 +116,12 @@ const pricingHandlers = [
 
   route<{ priceListId: string }>('get', '/price-lists/:priceListId/versions', 'pricelists.read', ({ params, url }) => {
     if (!db.priceLists.some((x) => x.id === params.priceListId)) return problem(404, 'not_found');
-    return json(paginate(versionsOf(params.priceListId).sort((a, b) => b.version - a.version), url));
+    return json(
+      paginate(
+        versionsOf(params.priceListId).sort((a, b) => b.version - a.version),
+        url,
+      ),
+    );
   }),
 
   route<{ priceListId: string }, PriceListVersionCreate>('post', '/price-lists/:priceListId/versions', 'pricelists.write', ({ admin, params, body }) => {
@@ -137,16 +151,31 @@ const pricingHandlers = [
     const now = Date.now();
     const sorted = [...db.taxRates].sort((a, b) => b.effectiveFrom.localeCompare(a.effectiveFrom) || b.createdAt.localeCompare(a.createdAt));
     const current = sorted.find((r) => new Date(r.effectiveFrom).getTime() <= now);
-    return json(paginate(sorted.map((r) => ({ ...r, current: r === current })), url));
+    return json(
+      paginate(
+        sorted.map((r) => ({ ...r, current: r === current })),
+        url,
+      ),
+    );
   }),
 
   route<Record<string, never>, TaxRateCreate>('post', '/tax-rates', 'pricelists.write', ({ admin, body }) => {
     const errors = [];
-    if (!Number.isInteger(body?.vatBasisPoints) || body.vatBasisPoints < 0 || body.vatBasisPoints > 10000) errors.push({ field: 'vatBasisPoints', code: 'out_of_range', message: '0..10000' });
+    if (!Number.isInteger(body?.vatBasisPoints) || body.vatBasisPoints < 0 || body.vatBasisPoints > 10000)
+      errors.push({ field: 'vatBasisPoints', code: 'out_of_range', message: '0..10000' });
     if (!Number.isInteger(body?.levyPerPart) || body.levyPerPart < 0) errors.push({ field: 'levyPerPart', code: 'too_small', message: 'min 0' });
     if (errors.length) return validation(errors);
     if (inPast(body.effectiveFrom)) return problem(422, 'effective_from_in_past');
-    const r = { id: newId(), effectiveFrom: body.effectiveFrom ?? nowIso(), vatBasisPoints: body.vatBasisPoints, levyPerPart: body.levyPerPart, current: false, note: body.note ?? null, createdBy: admin.id, createdAt: nowIso() };
+    const r = {
+      id: newId(),
+      effectiveFrom: body.effectiveFrom ?? nowIso(),
+      vatBasisPoints: body.vatBasisPoints,
+      levyPerPart: body.levyPerPart,
+      current: false,
+      note: body.note ?? null,
+      createdBy: admin.id,
+      createdAt: nowIso(),
+    };
     db.taxRates.push(r);
     audit(admin, 'tax_rate.create', 'tax_rate', r.id, null, r);
     return json(r, 201);
@@ -166,7 +195,12 @@ const templateHandlers = [
   route('get', '/templates', 'templates.read', ({ url }) => {
     const tenantId = url.searchParams.get('tenantId');
     const status = url.searchParams.get('status');
-    return json(paginate(db.templates.filter((t) => (!tenantId || t.tenantId === tenantId) && (!status || t.status === status)), url));
+    return json(
+      paginate(
+        db.templates.filter((t) => (!tenantId || t.tenantId === tenantId) && (!status || t.status === status)),
+        url,
+      ),
+    );
   }),
 
   route<Record<string, never>, TemplateCreate>('post', '/templates', 'tenants.write', ({ admin, body }) => {
@@ -227,13 +261,18 @@ const templateHandlers = [
     },
   ),
 
-  route<{ templateId: string; providerAccountId: string }>('delete', '/templates/:templateId/provider-refs/:providerAccountId', 'templates.review', ({ admin, params }) => {
-    const t = db.templates.find((x) => x.id === params.templateId);
-    if (!t || !t.providerRefs.some((r) => r.providerAccountId === params.providerAccountId)) return problem(404, 'not_found');
-    t.providerRefs = t.providerRefs.filter((r) => r.providerAccountId !== params.providerAccountId);
-    audit(admin, 'template.provider_ref.delete', 'template', t.id, { providerAccountId: params.providerAccountId }, null);
-    return json(t);
-  }),
+  route<{ templateId: string; providerAccountId: string }>(
+    'delete',
+    '/templates/:templateId/provider-refs/:providerAccountId',
+    'templates.review',
+    ({ admin, params }) => {
+      const t = db.templates.find((x) => x.id === params.templateId);
+      if (!t || !t.providerRefs.some((r) => r.providerAccountId === params.providerAccountId)) return problem(404, 'not_found');
+      t.providerRefs = t.providerRefs.filter((r) => r.providerAccountId !== params.providerAccountId);
+      audit(admin, 'template.provider_ref.delete', 'template', t.id, { providerAccountId: params.providerAccountId }, null);
+      return json(t);
+    },
+  ),
 ];
 
 // ------------------------------------------------------- audit, settings
@@ -260,7 +299,8 @@ const settingsHandlers = [
   route<Record<string, never>, Settings>('put', '/settings', 'settings.manage', ({ admin, body }) => {
     const errors = [];
     const w = body?.advertisingWindow;
-    if (!w || !Number.isInteger(w.start) || w.start < 0 || w.start > 1439) errors.push({ field: 'advertisingWindow.start', code: 'out_of_range', message: '0..1439' });
+    if (!w || !Number.isInteger(w.start) || w.start < 0 || w.start > 1439)
+      errors.push({ field: 'advertisingWindow.start', code: 'out_of_range', message: '0..1439' });
     if (!w || !Number.isInteger(w.end) || w.end < 0 || w.end > 1440) errors.push({ field: 'advertisingWindow.end', code: 'out_of_range', message: '0..1440' });
     if (!(body?.defaultDailyMessageLimit >= 1)) errors.push({ field: 'defaultDailyMessageLimit', code: 'too_small', message: 'min 1' });
     if (!(body?.defaultMaxTps >= 1)) errors.push({ field: 'defaultMaxTps', code: 'too_small', message: 'min 1' });

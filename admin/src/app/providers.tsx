@@ -2,6 +2,7 @@
 
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { ThemeProvider } from 'next-themes';
+import { Direction } from 'radix-ui';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
@@ -39,7 +40,11 @@ export function makeQueryClient() {
       },
     }),
     defaultOptions: {
-      queries: { retry: shouldRetry, refetchOnWindowFocus: false, staleTime: 30_000 },
+      queries: {
+        retry: shouldRetry,
+        refetchOnWindowFocus: false,
+        staleTime: 30_000,
+      },
       mutations: { retry: false },
     },
   });
@@ -67,7 +72,10 @@ function SessionWatcher() {
         if (here.startsWith('/login')) return;
         const hadSession = !!queryClient.getQueryData(meQueryKey);
         forgetSession(queryClient);
-        if (hadSession) toast.warning('نشست شما به پایان رسید. دوباره وارد شوید.', { id: 'session-expired' });
+        if (hadSession)
+          toast.warning('نشست شما به پایان رسید. دوباره وارد شوید.', {
+            id: 'session-expired',
+          });
         router.replace(`/login?next=${encodeURIComponent(here + window.location.search)}`);
       } else if (problem === 'password_change_required') {
         void queryClient.invalidateQueries({ queryKey: meQueryKey });
@@ -106,15 +114,18 @@ export function Providers({ children }: { children: ReactNode }) {
   const [queryClient] = useState(makeQueryClient);
   return (
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
-      <QueryClientProvider client={queryClient}>
-        <TooltipProvider delayDuration={300}>
-          <MockGate>
-            <SessionWatcher />
-            {children}
-          </MockGate>
-          <Toaster position="top-center" dir="rtl" richColors closeButton />
-        </TooltipProvider>
-      </QueryClientProvider>
+      {/* Radix primitives default to ltr (tabs order, menu keyboard nav, select alignment). */}
+      <Direction.DirectionProvider dir="rtl">
+        <QueryClientProvider client={queryClient}>
+          <TooltipProvider delayDuration={300}>
+            <MockGate>
+              <SessionWatcher />
+              {children}
+            </MockGate>
+            <Toaster position="top-center" dir="rtl" richColors closeButton />
+          </TooltipProvider>
+        </QueryClientProvider>
+      </Direction.DirectionProvider>
     </ThemeProvider>
   );
 }

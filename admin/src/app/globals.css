@@ -113,7 +113,6 @@
   }
   body {
     @apply bg-background text-foreground antialiased;
-    font-feature-settings: "ss01";
   }
   /* LTR islands (phone numbers, ids, codes, URLs) keep their own direction. */
   [dir="ltr"] {

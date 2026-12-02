@@ -7,8 +7,8 @@ import type { TenantStatus } from './tenantStatus';
 export interface TenantStatusRequest {
   status: TenantStatus;
   /**
-     * @minLength 3
-     * @maxLength 1000
-     */
+   * @minLength 3
+   * @maxLength 1000
+   */
   reason: string;
 }

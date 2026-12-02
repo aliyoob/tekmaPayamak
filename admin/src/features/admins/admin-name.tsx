@@ -13,7 +13,12 @@ export function AdminName({ id }: { id: string | null | undefined }) {
   const q = useGetAdmin(id ?? '', { query: { enabled: !!id && allowed && !isMe, staleTime: 5 * 60_000 } });
   if (!id) return <span className="text-muted-foreground">—</span>;
   if (isMe) return <span className="font-medium">شما</span>;
-  if (!allowed) return <span dir="ltr" className="font-mono text-xs">{shortId(id)}</span>;
+  if (!allowed)
+    return (
+      <span dir="ltr" className="font-mono text-xs">
+        {shortId(id)}
+      </span>
+    );
   if (q.isPending) return <Skeleton className="inline-block h-4 w-20 align-middle" />;
   return <span>{q.data?.name ?? shortId(id)}</span>;
 }

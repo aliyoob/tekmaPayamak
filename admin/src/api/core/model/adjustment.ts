@@ -19,9 +19,9 @@ export interface Adjustment {
   /** @nullable */
   decisionNote?: string | null;
   /**
-     * Set when approved.
-     * @nullable
-     */
+   * Set when approved.
+   * @nullable
+   */
   ledgerTransactionId?: string | null;
   createdAt: string;
 }

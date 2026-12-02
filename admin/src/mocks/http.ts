@@ -22,9 +22,7 @@ let loaded = false;
 
 function storage(): Storage | null {
   try {
-    return typeof window !== 'undefined' && typeof window.sessionStorage !== 'undefined' && process.env.NODE_ENV !== 'test'
-      ? window.sessionStorage
-      : null;
+    return typeof window !== 'undefined' && typeof window.sessionStorage !== 'undefined' && process.env.NODE_ENV !== 'test' ? window.sessionStorage : null;
   } catch {
     return null;
   }
@@ -70,22 +68,78 @@ export function loginAs(email: string) {
 // ------------------------------------------------------------ permissions
 
 export const ALL_PERMISSIONS: Permission[] = [
-  'tenants.read', 'tenants.write', 'tenants.kyc', 'apikeys.manage', 'lines.read', 'lines.write',
-  'providers.read', 'providers.manage', 'wallet.read', 'wallet.topup.create', 'wallet.topup.approve',
-  'wallet.adjust.create', 'wallet.adjust.approve', 'pricelists.read', 'pricelists.write',
-  'templates.read', 'templates.review', 'admins.read', 'admins.manage', 'audit.read',
-  'settings.read', 'settings.manage', 'messages.read', 'messages.manage', 'moderation.review',
-  'smart.manage', 'voice.manage', 'reports.read',
+  'tenants.read',
+  'tenants.write',
+  'tenants.kyc',
+  'apikeys.manage',
+  'lines.read',
+  'lines.write',
+  'providers.read',
+  'providers.manage',
+  'wallet.read',
+  'wallet.topup.create',
+  'wallet.topup.approve',
+  'wallet.adjust.create',
+  'wallet.adjust.approve',
+  'pricelists.read',
+  'pricelists.write',
+  'templates.read',
+  'templates.review',
+  'admins.read',
+  'admins.manage',
+  'audit.read',
+  'settings.read',
+  'settings.manage',
+  'messages.read',
+  'messages.manage',
+  'moderation.review',
+  'smart.manage',
+  'voice.manage',
+  'reports.read',
 ];
 
 /** Mirrors RoleName.x-role-permissions in core.yaml. */
 export const ROLE_PERMISSIONS: Record<RoleName, Permission[]> = {
   super_admin: ALL_PERMISSIONS,
-  finance: ['wallet.read', 'wallet.topup.create', 'wallet.topup.approve', 'wallet.adjust.create', 'wallet.adjust.approve', 'pricelists.read', 'pricelists.write', 'tenants.read', 'reports.read', 'audit.read'],
+  finance: [
+    'wallet.read',
+    'wallet.topup.create',
+    'wallet.topup.approve',
+    'wallet.adjust.create',
+    'wallet.adjust.approve',
+    'pricelists.read',
+    'pricelists.write',
+    'tenants.read',
+    'reports.read',
+    'audit.read',
+  ],
   support: ['tenants.read', 'tenants.write', 'apikeys.manage', 'lines.read', 'templates.read', 'messages.read'],
   compliance: ['tenants.read', 'tenants.kyc', 'templates.read', 'templates.review', 'moderation.review', 'messages.read', 'audit.read'],
-  operations: ['providers.read', 'providers.manage', 'lines.read', 'lines.write', 'messages.read', 'messages.manage', 'settings.read', 'reports.read', 'voice.manage', 'smart.manage'],
-  read_only: ['tenants.read', 'lines.read', 'providers.read', 'wallet.read', 'pricelists.read', 'templates.read', 'admins.read', 'audit.read', 'settings.read', 'messages.read', 'reports.read'],
+  operations: [
+    'providers.read',
+    'providers.manage',
+    'lines.read',
+    'lines.write',
+    'messages.read',
+    'messages.manage',
+    'settings.read',
+    'reports.read',
+    'voice.manage',
+    'smart.manage',
+  ],
+  read_only: [
+    'tenants.read',
+    'lines.read',
+    'providers.read',
+    'wallet.read',
+    'pricelists.read',
+    'templates.read',
+    'admins.read',
+    'audit.read',
+    'settings.read',
+    'messages.read',
+    'reports.read',
+  ],
 };
 
 export function permissionsOf(admin: Pick<MockAdmin, 'roles'>): Permission[] {
@@ -214,7 +268,11 @@ export function route<P extends PathParams = PathParams, B = undefined>(
 }
 
 /** Unauthenticated pre-session operation (login, TOTP). */
-export function publicRoute<B>(method: Method, path: string, resolver: (ctx: { request: StrictRequest<DefaultBodyType>; body: B }) => Response | Promise<Response>) {
+export function publicRoute<B>(
+  method: Method,
+  path: string,
+  resolver: (ctx: { request: StrictRequest<DefaultBodyType>; body: B }) => Response | Promise<Response>,
+) {
   return http[method](`${BASE}${path}`, async ({ request }) => {
     if (MOCK_DELAY_MS) await delay(MOCK_DELAY_MS);
     let body: unknown;

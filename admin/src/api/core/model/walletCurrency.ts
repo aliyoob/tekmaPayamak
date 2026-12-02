@@ -3,8 +3,7 @@
  * Do not edit: run `pnpm generate`.
  */
 
-export type WalletCurrency = typeof WalletCurrency[keyof typeof WalletCurrency];
-
+export type WalletCurrency = (typeof WalletCurrency)[keyof typeof WalletCurrency];
 
 export const WalletCurrency = {
   IRR: 'IRR',

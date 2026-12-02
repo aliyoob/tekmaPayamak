@@ -64,8 +64,7 @@ export const problemMessages: Record<string, string> = {
   unknown_kind: 'این نوع ارائه‌دهنده در این نسخه سرور فعال نیست.',
   provider_account_exists: 'حسابی با این نام وجود دارد.',
   kind_mismatch: 'نوع ارائه‌دهنده حساب قابل تغییر نیست.',
-  secret_required_on_endpoint_change:
-    'با تغییر نشانی/میزبان/پورت/شناسه اتصال، باید توکن یا رمز را هم دوباره وارد کنید.',
+  secret_required_on_endpoint_change: 'با تغییر نشانی/میزبان/پورت/شناسه اتصال، باید توکن یا رمز را هم دوباره وارد کنید.',
 
   // wallet
   reference_required: 'برای واریز بانکی و کارت‌خوان، شماره پیگیری الزامی است.',

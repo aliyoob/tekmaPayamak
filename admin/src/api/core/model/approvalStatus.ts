@@ -6,8 +6,7 @@
 /**
  * Two-step (four-eyes) request state.
  */
-export type ApprovalStatus = typeof ApprovalStatus[keyof typeof ApprovalStatus];
-
+export type ApprovalStatus = (typeof ApprovalStatus)[keyof typeof ApprovalStatus];
 
 export const ApprovalStatus = {
   pending: 'pending',

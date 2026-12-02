@@ -7,15 +7,15 @@ export interface TaxRate {
   id: string;
   effectiveFrom: string;
   /**
-     * e.g. 1000 = 10%.
-     * @minimum 0
-     * @maximum 10000
-     */
+   * e.g. 1000 = 10%.
+   * @minimum 0
+   * @maximum 10000
+   */
   vatBasisPoints: number;
   /**
-     * Rial per SMS part, e.g. 40.
-     * @minimum 0
-     */
+   * Rial per SMS part, e.g. 40.
+   * @minimum 0
+   */
   levyPerPart: number;
   /** This rate is in effect now. */
   current: boolean;

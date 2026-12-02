@@ -237,9 +237,6 @@ export function samplePayload(contentType: string): Blob {
     return new Blob([pdf], { type: contentType });
   }
   // 1×1 PNG (also served for JPEG requests; browsers sniff it fine).
-  const png = Uint8Array.from(
-    atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='),
-    (c) => c.charCodeAt(0),
-  );
+  const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
   return new Blob([png], { type: contentType });
 }

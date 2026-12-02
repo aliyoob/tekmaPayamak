@@ -17,8 +17,7 @@
  *   reports.read, voice.manage, smart.manage
  * - read_only: every *.read permission
  */
-export type RoleName = typeof RoleName[keyof typeof RoleName];
-
+export type RoleName = (typeof RoleName)[keyof typeof RoleName];
 
 export const RoleName = {
   super_admin: 'super_admin',
