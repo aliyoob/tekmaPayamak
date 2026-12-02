@@ -105,6 +105,8 @@ sent through the Public API. No client/proxy/cookie/CSRF mismatch was found in t
    the parameter); a plain date in `from`/`to` is still read as midnight UTC.
 5. (core, minor) A request the browser aborts (navigation) is logged at ERROR as
    `internal: context canceled` (`/auth/me`).
+   **Fixed:** `httpx.WriteError` writes 499 without a body and logs at debug level when
+   the request's context was cancelled by the client.
 6. (confirm) In `TEKMA_ENV=dev` a webhook URL `http://127.0.0.1:9/x` is accepted (http and
    loopback); the spec only relaxes private/loopback hosts in dev, not `https`.
 

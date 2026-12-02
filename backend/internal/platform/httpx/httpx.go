@@ -11,6 +11,7 @@
 package httpx
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -119,10 +120,25 @@ type problem struct {
 	Errors    []FieldError `json:"errors,omitempty"`
 }
 
+// StatusClientClosedRequest (nginx's 499) is what WriteError writes, and
+// the access log records, for a request whose client cancelled it before
+// the handler finished.
+const StatusClientClosedRequest = 499
+
+// clientCancelled reports whether r's context was cancelled: the client
+// closed the connection (or, rarely, the server's hard shutdown cancelled
+// it). A deadline is not a cancellation: a server-side timeout stays a
+// logged 500.
+func clientCancelled(r *http.Request) bool {
+	return errors.Is(r.Context().Err(), context.Canceled)
+}
+
 // WriteError renders err as application/problem+json. Values that are not
 // an *Error — including nil and a typed-nil *Error — become 500 "internal"
 // and are logged with the request id; internals are never leaked to the
-// client. log may be nil (then nothing is logged).
+// client. A 5xx for a request the client cancelled is written as 499
+// without a body and logged at debug level only. log may be nil (then
+// nothing is logged).
 func WriteError(w http.ResponseWriter, r *http.Request, log *slog.Logger, err error) {
 	var e *Error
 	if !errors.As(err, &e) || e == nil {
@@ -132,6 +148,17 @@ func WriteError(w http.ResponseWriter, r *http.Request, log *slog.Logger, err er
 		e = Internal(err)
 	}
 	rid := RequestID(r.Context())
+	if e.Status >= 500 && clientCancelled(r) {
+		// The client went away (closed the tab, navigated) before the
+		// handler finished, so the error is a consequence of that, not a
+		// server fault: no ERROR log, and 499 in the access log instead
+		// of 500. Nobody reads the response, so no body is written.
+		if log != nil {
+			log.DebugContext(r.Context(), "request cancelled by client", "err", err, "request_id", rid, "path", LogPath(r.URL.Path))
+		}
+		w.WriteHeader(StatusClientClosedRequest)
+		return
+	}
 	if e.Status >= 500 && log != nil {
 		log.ErrorContext(r.Context(), "request failed", "err", err, "request_id", rid, "path", LogPath(r.URL.Path))
 	}
