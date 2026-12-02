@@ -58,7 +58,6 @@ export function CompanyPanel({ state, onSubmitted, onCancel }: { state: KycState
             maxLength={15}
             placeholder="۱۱ رقم"
             className="text-end tracking-[0.15em] tabular-nums-fa placeholder:tracking-normal"
-            autoFocus
             end={isValidCompanyId(nationalId ?? '') ? <CheckCircle2 className="me-1.5 text-tone-green" aria-label="شناسه معتبر است" /> : undefined}
           />
         </Field>

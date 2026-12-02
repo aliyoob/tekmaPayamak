@@ -115,7 +115,6 @@ export function IdentityPanel({ state, onSubmitted, onCancel }: { state: KycStat
               maxLength={14}
               placeholder="۱۰ رقم"
               className="text-end tracking-[0.2em] tabular-nums-fa placeholder:tracking-normal"
-              autoFocus
               end={codeOk ? <CheckCircle2 className="me-1.5 text-tone-green" aria-label="کد ملی معتبر است" /> : undefined}
             />
           </Field>

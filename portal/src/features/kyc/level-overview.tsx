@@ -2,14 +2,34 @@
 
 import { Badge, Card, cn, IconTile, Skeleton, StatusBadge, toPersianDigits } from '@tekma/ui';
 import { CheckIcon, LockKeyhole } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import type { KycState } from '@/api/generated/model';
 import { kycStatusLabel } from '@/lib/labels';
 import { LEVELS } from './labels';
 import { ProgressRing } from './status-hero';
 import { progressOf } from './steps';
 
+/** On small screens the cards scroll sideways: bring the current level into view (no vertical jump). */
+function useCenterCurrent(level: number | undefined) {
+  const ref = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    const list = ref.current;
+    if (!list || level === undefined) return;
+    const frame = requestAnimationFrame(() => {
+      const el = list.querySelector<HTMLElement>('[aria-current="step"]');
+      if (!el || list.scrollWidth <= list.clientWidth) return;
+      const a = el.getBoundingClientRect();
+      const b = list.getBoundingClientRect();
+      list.scrollTo({ left: list.scrollLeft + a.left + a.width / 2 - (b.left + b.width / 2), behavior: 'instant' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [level]);
+  return ref;
+}
+
 /** Top of /kyc: progress ring with the current level, then the three level cards and what each unlocks. */
 export function LevelOverview({ state }: { state: KycState | undefined }) {
+  const listRef = useCenterCurrent(state?.level);
   if (!state) {
     return (
       <Card className="flex flex-col gap-5 p-4 sm:p-6 lg:flex-row lg:items-center" aria-hidden>
@@ -48,7 +68,10 @@ export function LevelOverview({ state }: { state: KycState | undefined }) {
         </div>
 
         <div className="@container min-w-0 flex-1">
-          <ol className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0 @2xl:grid @2xl:grid-cols-3 @2xl:overflow-visible @2xl:pb-0">
+          <ol
+            ref={listRef}
+            className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0 @2xl:grid @2xl:grid-cols-3 @2xl:overflow-visible @2xl:pb-0"
+          >
             {LEVELS.map((l) => {
               const reached = state.level >= l.level;
               const isCurrent = state.level === l.level;
