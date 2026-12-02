@@ -46,9 +46,9 @@ proxy باید نشانی کاربر را به `X-Forwarded-For` اضافه کن
 
 ## کلاینت API
 
-`pnpm generate` با orval از سه قرارداد `../backend/api/admin/{core,messaging,smpp}.yaml` می‌سازد:
+`pnpm generate` با orval از قراردادهای `../backend/api/admin/{core,messaging,smpp,support}.yaml` می‌سازد:
 توابع fetch، hookهای TanStack Query و handlerهای MSW، هر قرارداد در پوشه خودش
-(`src/api/core`، `src/api/messaging`، `src/api/smpp`؛ دستی ویرایش نشود). همه درخواست‌ها از
+(`src/api/core`، `src/api/messaging`، `src/api/smpp`، `src/api/support`؛ دستی ویرایش نشود). همه درخواست‌ها از
 `src/api/fetcher.ts` می‌گذرند (CSRF، خطای problem+json، نشست).
 
 ## بررسی پیش از commit
@@ -62,9 +62,9 @@ pnpm lint && pnpm typecheck && pnpm test && pnpm build
 - `src/app` — مسیرها: `(auth)` ورود و تغییر رمز، `(app)` صفحه‌های داخل پنل
 - `src/features/*` — هر بخش (حساب من و تأیید دومرحله‌ای، مشتریان، خطوط، ارائه‌دهنده‌ها و اتصال‌های SMPP، کیف پول، تعرفه‌ها، الگوها،
   پیام‌ها و درخواست‌های ارسال و صف نامشخص، پیام‌های دریافتی، لیست سیاه و انصراف، قواعد محتوا، مسیریابی و
-  مدارشکن‌ها، وب‌هوک‌ها، ادمین‌ها، ممیزی، تنظیمات)
-- `src/components` — `ui` (shadcn)، `common`، `forms` (تاریخ شمسی، مبلغ تومانی، انتخاب مشتری)، `data-table`، `layout`
+  مدارشکن‌ها، وب‌هوک‌ها، تیکت‌های مشتریان و درخواست‌های خط، ادمین‌ها، ممیزی، تنظیمات)
+- `src/components` — `ui` (shadcn)، `common` (از جمله نمایشگر درون‌صفحه‌ای فایل‌ها: تصویر، PDF و ویدیو بدون دانلود خودکار)، `forms` (تاریخ شمسی، مبلغ تومانی، انتخاب مشتری)، `data-table`، `layout`
 - `src/lib` — قالب‌بندی (ارقام فارسی، تومان، شمسی)، پیام‌های خطا، برچسب‌های فارسی (`labels.ts` برای
-  core، `labels-messaging.ts` برای messaging و smpp)، PATCH
+  core، `labels-messaging.ts` برای messaging و smpp، `labels-support.ts` برای support)، PATCH
 - `src/mocks` — بک‌اند آزمایشی MSW با داده‌های نمونه (`db.ts`؛ پیام‌ها، وب‌هوک‌ها و bindهای SMPP در
-  `messaging-seed.ts`)
+  `messaging-seed.ts`؛ تیکت‌ها و درخواست‌های خط در `support-seed.ts`)

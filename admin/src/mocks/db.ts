@@ -27,6 +27,7 @@ import type {
 } from '@/api/core/model';
 import { DEMO_ACCOUNTS, MOCK_PASSWORD, MOCK_TEMP_PASSWORD } from './demo-accounts';
 import { seedMessaging, type MockMessaging } from './messaging-seed';
+import { seedSupport, type MockSupport } from './support-seed';
 
 export { DEMO_ACCOUNTS, MOCK_BAD_TOTP, MOCK_PASSWORD, MOCK_TEMP_PASSWORD } from './demo-accounts';
 
@@ -88,6 +89,8 @@ export interface MockDb {
   idempotency: Map<string, { body: string; status: number; response: unknown }>;
   /** messaging.yaml and smpp.yaml state (src/mocks/messaging-seed.ts). */
   messaging: MockMessaging;
+  /** support.yaml state (src/mocks/support-seed.ts). */
+  support: MockSupport;
 }
 
 const DAY = 86_400_000;
@@ -765,6 +768,7 @@ function seed(): MockDb {
   });
   providerAccounts.push(smppIrancell);
   const messaging = seedMessaging({ tenants, lines, providerAccounts, templates }, now);
+  const support = seedSupport({ tenants, lines, admins }, now);
 
   return {
     admins,
@@ -790,6 +794,7 @@ function seed(): MockDb {
     challenges: new Map(),
     idempotency: new Map(),
     messaging,
+    support,
   };
 }
 

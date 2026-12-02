@@ -5,10 +5,12 @@ import {
   BanIcon,
   CircleHelpIcon,
   FileTextIcon,
+  ClipboardListIcon,
   FilterIcon,
   HistoryIcon,
   InboxIcon,
   LayoutDashboardIcon,
+  LifeBuoyIcon,
   ListChecksIcon,
   MapPinnedIcon,
   MessagesSquareIcon,
@@ -54,6 +56,13 @@ export const NAV: NavGroup[] = [
       { href: '/tenants', label: 'مشتریان', icon: UsersIcon, permission: 'tenants.read' },
       { href: '/lines', label: 'خطوط', icon: PhoneIcon, permission: 'lines.read' },
       { href: '/templates', label: 'الگوها', icon: FileTextIcon, permission: 'templates.read' },
+    ],
+  },
+  {
+    label: 'پشتیبانی',
+    items: [
+      { href: '/tickets', label: 'تیکت‌های مشتریان', icon: LifeBuoyIcon, permission: 'support.manage' },
+      { href: '/line-requests', label: 'درخواست‌های خط', icon: ClipboardListIcon, permission: 'support.manage' },
     ],
   },
   {

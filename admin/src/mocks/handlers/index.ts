@@ -16,6 +16,8 @@ import { getMessagesMock } from '@/api/messaging/messages/messages.msw';
 import { getRoutingMock } from '@/api/messaging/routing/routing.msw';
 import { getWebhooksMock } from '@/api/messaging/webhooks/webhooks.msw';
 import { getSmppMock } from '@/api/smpp/smpp/smpp.msw';
+import { getLineRequestsMock } from '@/api/support/line-requests/line-requests.msw';
+import { getTicketsMock } from '@/api/support/tickets/tickets.msw';
 import { adminHandlers } from './admins';
 import { authHandlers } from './auth';
 import { lineHandlers } from './lines';
@@ -23,6 +25,7 @@ import { messagingHandlers } from './messaging';
 import { miscHandlers } from './misc';
 import { providerHandlers } from './providers';
 import { smppHandlers } from './smpp';
+import { supportHandlers } from './support';
 import { tenantHandlers } from './tenants';
 import { walletHandlers } from './wallet';
 
@@ -41,6 +44,7 @@ export const statefulHandlers = [
   ...miscHandlers,
   ...messagingHandlers,
   ...smppHandlers,
+  ...supportHandlers,
 ];
 
 export const generatedHandlers = [
@@ -62,6 +66,8 @@ export const generatedHandlers = [
   ...getRoutingMock(),
   ...getWebhooksMock(),
   ...getSmppMock(),
+  ...getTicketsMock(),
+  ...getLineRequestsMock(),
 ];
 
 export const handlers = [...statefulHandlers, ...generatedHandlers];

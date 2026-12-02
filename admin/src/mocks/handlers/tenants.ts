@@ -108,9 +108,9 @@ export const tenantHandlers = [
     if (!t) return problem(404, 'not_found');
     if (t.kycStatus === 'verified') return problem(409, 'kyc_already_verified');
     const form = await request.formData();
-    const file = form.get('file');
+    const file = formFile(form.get('file'));
     const type = form.get('type') as KycDocumentType | null;
-    if (!(file instanceof Blob) || !type) return validation([{ field: 'file', code: 'required', message: 'file and type required' }]);
+    if (!file || !type) return validation([{ field: 'file', code: 'required', message: 'file and type required' }]);
     if (file.size > 10 * 1024 * 1024) return problem(413, 'file_too_large');
     const ct = file.type as KycDocument['contentType'];
     if (!['image/jpeg', 'image/png', 'application/pdf'].includes(ct)) return problem(422, 'unsupported_file_type');
@@ -118,7 +118,7 @@ export const tenantHandlers = [
       id: newId(),
       tenantId: t.id,
       type,
-      fileName: file instanceof File ? file.name : 'document',
+      fileName: file.name || 'document',
       contentType: ct,
       size: file.size,
       sha256: newId().replaceAll('-', '') + newId().replaceAll('-', ''),
@@ -229,14 +229,24 @@ export const tenantHandlers = [
   }),
 ];
 
-/** A tiny valid file of the given type, so "download" opens something real in mock mode. */
-export function samplePayload(contentType: string): Blob {
+/**
+ * A tiny valid file of the given type, so "download" opens something real in
+ * mock mode. Bytes rather than a Blob: a Response body built from jsdom's
+ * Blob fails under Node's fetch in tests.
+ */
+export function samplePayload(contentType: string): Uint8Array<ArrayBuffer> {
   if (contentType === 'application/pdf') {
     const pdf =
       '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/MediaBox[0 0 300 144]/Parent 2 0 R/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>endobj 4 0 obj<</Length 55>>stream\nBT /F1 18 Tf 40 70 Td (Tekma mock document) Tj ET\nendstream endobj 5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF';
-    return new Blob([pdf], { type: contentType });
+    return new TextEncoder().encode(pdf) as Uint8Array<ArrayBuffer>;
   }
   // 1×1 PNG (also served for JPEG requests; browsers sniff it fine).
-  const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
-  return new Blob([png], { type: contentType });
+  return Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+}
+
+/** A multipart file field (duck-typed: in tests the parsed form holds Node's File, not jsdom's Blob). */
+export function formFile(v: FormDataEntryValue | null): (Blob & { name?: string }) | null {
+  return v !== null && typeof v === 'object' && typeof (v as Blob).arrayBuffer === 'function' && typeof (v as Blob).size === 'number'
+    ? (v as Blob & { name?: string })
+    : null;
 }
