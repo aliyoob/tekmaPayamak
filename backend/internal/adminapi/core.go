@@ -15,6 +15,7 @@ import (
 	"tekmapayamak/internal/provideraccounts"
 	"tekmapayamak/internal/providers"
 	"tekmapayamak/internal/settings"
+	"tekmapayamak/internal/templates"
 	"tekmapayamak/internal/tenant"
 )
 
@@ -32,6 +33,7 @@ type coreServices struct {
 	ledger    *billing.PGLedger
 	wallet    *billing.Wallet
 	pricing   *billing.Pricing
+	templates *templates.Service
 
 	// priceListExists checks TenantCreate/TenantUpdate.priceListId.
 	priceListExists func(ctx context.Context, q db.Querier, id string) (bool, error)
@@ -53,6 +55,7 @@ func newCoreServices(a *app.App, clk clock.Clock) *coreServices {
 	c.wallet = billing.NewWallet(a.DB, clk, c.ledger)
 	c.pricing = billing.NewPricing(a.DB, clk, c.tenants)
 	c.priceListExists = c.pricing.PriceListExists
+	c.templates = templates.NewService(a.DB, clk)
 	return c
 }
 

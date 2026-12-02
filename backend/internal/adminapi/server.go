@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"log/slog"
-	"net/http"
 	"time"
 
 	"github.com/google/uuid"
@@ -63,10 +62,6 @@ func NewServer(a *app.App) (*Server, error) {
 func (s *Server) IAM() *iam.Service { return s.iam }
 
 func (s *Server) now() time.Time { return s.clock.Now().UTC() }
-
-func notImplemented() error {
-	return &httpx.Error{Status: http.StatusNotImplemented, Code: "not_implemented", Title: "Not implemented"}
-}
 
 // ---------------------------------------------------------------- paging
 
