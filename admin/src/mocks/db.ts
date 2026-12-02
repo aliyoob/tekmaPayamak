@@ -26,6 +26,7 @@ import type {
   Topup,
 } from '@/api/core/model';
 import { DEMO_ACCOUNTS, MOCK_PASSWORD, MOCK_TEMP_PASSWORD } from './demo-accounts';
+import { seedMessaging, type MockMessaging } from './messaging-seed';
 
 export { DEMO_ACCOUNTS, MOCK_BAD_TOTP, MOCK_PASSWORD, MOCK_TEMP_PASSWORD } from './demo-accounts';
 
@@ -77,6 +78,8 @@ export interface MockDb {
   settings: Settings;
   challenges: Map<string, MockChallenge>;
   idempotency: Map<string, { body: string; status: number; response: unknown }>;
+  /** messaging.yaml and smpp.yaml state (src/mocks/messaging-seed.ts). */
+  messaging: MockMessaging;
 }
 
 const DAY = 86_400_000;
@@ -733,6 +736,27 @@ function seed(): MockDb {
     alertMobiles: [admins[0]!.mobile!, opsAdmin.mobile!],
   };
 
+  // Everything below is seeded after the core data, so it never shifts the
+  // core values above. A second, active SMPP account shows live binds.
+  const smppIrancell = pa({
+    name: 'SMPP ایرانسل',
+    kind: 'smpp',
+    config: {
+      kind: 'smpp',
+      host: '10.20.30.40',
+      port: 2775,
+      systemId: 'tekma02',
+      bindType: 'tx_rx',
+      binds: 1,
+      tps: 50,
+      windowSize: 20,
+      concatMode: 'sar',
+    },
+    circuit: 'closed',
+  });
+  providerAccounts.push(smppIrancell);
+  const messaging = seedMessaging({ tenants, lines, providerAccounts, templates }, now);
+
   return {
     admins,
     tenants,
@@ -756,6 +780,7 @@ function seed(): MockDb {
     settings,
     challenges: new Map(),
     idempotency: new Map(),
+    messaging,
   };
 }
 

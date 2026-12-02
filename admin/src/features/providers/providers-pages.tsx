@@ -58,6 +58,7 @@ import {
   smppConcatModeLabel,
 } from '@/lib/labels';
 import { ProviderAccountForm } from './provider-form';
+import { SmppBindsCard } from './smpp-binds';
 import { OFFICIAL_PISHGAM_URL, secretLabel } from './provider-config';
 
 function useGatewayOnly(kind: ProviderAccount['kind'] | undefined) {
@@ -544,7 +545,7 @@ function GatewayAware({ gateway, children }: { gateway: boolean; children: React
       <TooltipTrigger asChild>
         <span tabIndex={0}>{children}</span>
       </TooltipTrigger>
-      <TooltipContent>این حساب فقط در درگاه SMPP ساخته می‌شود؛ وضعیت bindها در صفحه اتصال‌های SMPP (اسپرینت ۶) نمایش داده می‌شود.</TooltipContent>
+      <TooltipContent>این حساب فقط در درگاه SMPP ساخته می‌شود؛ وضعیت اتصال را در بخش «اتصال‌های SMPP» همین صفحه ببینید.</TooltipContent>
     </Tooltip>
   );
 }
@@ -690,6 +691,8 @@ export function ProviderDetail({ accountId }: { accountId: string }) {
           </CardContent>
         </Card>
       </div>
+
+      {a.kind === 'smpp' && <SmppBindsCard accountId={a.id} accountActive={a.status === 'active'} />}
 
       {a.lastBalance !== null && a.lastBalance !== undefined && (
         <Card>

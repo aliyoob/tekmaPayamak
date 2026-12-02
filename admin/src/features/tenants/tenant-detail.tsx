@@ -25,7 +25,9 @@ import { Textarea } from '@/components/ui/textarea';
 import { AuditTable } from '@/features/audit/audit-table';
 import { useCan } from '@/features/auth/session';
 import { LinesTable } from '@/features/lines/lines-table';
+import { MessagesTable } from '@/features/messages/messages-list';
 import { TemplatesTable } from '@/features/templates/templates-table';
+import { WebhookEndpointsPanel } from '@/features/webhooks/webhooks-page';
 import { applyFieldErrors } from '@/lib/errors';
 import { kycStatusLabel, kycStatusTone, tenantStatusLabel, tenantStatusTone, tenantTypeLabel } from '@/lib/labels';
 import { buildPatch } from '@/lib/patch';
@@ -173,7 +175,7 @@ function ProfileTab({ tenant }: { tenant: Tenant }) {
   );
 }
 
-const TABS = ['profile', 'kyc', 'api-keys', 'wallet', 'lines', 'templates', 'history'] as const;
+const TABS = ['profile', 'kyc', 'api-keys', 'wallet', 'lines', 'templates', 'messages', 'webhooks', 'history'] as const;
 type TabKey = (typeof TABS)[number];
 
 export function TenantDetail({ tenantId }: { tenantId: string }) {
@@ -193,6 +195,8 @@ export function TenantDetail({ tenantId }: { tenantId: string }) {
     { key: 'wallet', label: 'کیف پول', show: can('wallet.read') },
     { key: 'lines', label: 'خطوط', show: can('lines.read') },
     { key: 'templates', label: 'الگوها', show: can('templates.read') },
+    { key: 'messages', label: 'پیام‌ها', show: can('messages.read') },
+    { key: 'webhooks', label: 'وب‌هوک‌ها', show: true },
     { key: 'history', label: 'تاریخچه', show: can('audit.read') },
   ];
 
@@ -280,6 +284,12 @@ export function TenantDetail({ tenantId }: { tenantId: string }) {
             <TemplatesTable tenantId={t.id} />
           </TabsContent>
         )}
+        {can('messages.read') && (
+          <TabsContent value="messages">
+            {tab === 'messages' && <MessagesTable params={{ tenantId: t.id }} showTenant={false} caption={`پیام‌های ${t.name}`} />}
+          </TabsContent>
+        )}
+        <TabsContent value="webhooks">{tab === 'webhooks' && <WebhookEndpointsPanel tenantId={t.id} />}</TabsContent>
         {can('audit.read') && (
           <TabsContent value="history">
             <AuditTable fixed={{ entityType: 'tenant', entityId: t.id }} />

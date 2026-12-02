@@ -1,11 +1,22 @@
 'use client';
 
-import { ActivityIcon, ArrowLeftIcon, FileCheck2Icon, ReceiptIcon, ServerCogIcon, UserCheckIcon, WalletIcon, type LucideIcon } from 'lucide-react';
+import {
+  ActivityIcon,
+  ArrowLeftIcon,
+  CircleHelpIcon,
+  FileCheck2Icon,
+  ReceiptIcon,
+  ServerCogIcon,
+  UserCheckIcon,
+  WalletIcon,
+  type LucideIcon,
+} from 'lucide-react';
 import Link from 'next/link';
 import { useListProviderAccounts } from '@/api/core/provider-accounts/provider-accounts';
 import { useListTemplates } from '@/api/core/templates/templates';
 import { useListTenants } from '@/api/core/tenants/tenants';
 import { useListAdjustments, useListTopups } from '@/api/core/wallet/wallet';
+import { useListAmbiguousMessages } from '@/api/messaging/messages/messages';
 import { EmptyState } from '@/components/common/feedback';
 import { PageHeader } from '@/components/common/page-header';
 import { DateTime, Money, StatusBadge } from '@/components/common/values';
@@ -60,6 +71,7 @@ export function Dashboard() {
   const adjustments = useListAdjustments({ status: 'pending', limit: 200 }, { query: { enabled: can('wallet.read') } });
   const templates = useListTemplates({ status: 'pending', limit: 200 }, { query: { enabled: can('templates.read') } });
   const providers = useListProviderAccounts(undefined, { query: { enabled: can('providers.read') } });
+  const ambiguous = useListAmbiguousMessages({ limit: 200 }, { query: { enabled: can('messages.read') } });
 
   const queues = [
     can('tenants.read') && {
@@ -86,6 +98,14 @@ export function Dashboard() {
       q: adjustments,
       hint: 'افزایش یا کسر دستی موجودی.',
     },
+    can('messages.read') && {
+      key: 'ambiguous',
+      title: 'پیام‌های نامشخص',
+      href: '/ambiguous',
+      icon: CircleHelpIcon,
+      q: ambiguous,
+      hint: 'ارسال‌هایی که معلوم نیست رسیده‌اند؛ مبلغشان تا تصمیم رزرو است.',
+    },
     can('templates.read') && {
       key: 'tpl',
       title: 'الگوهای در انتظار بازبینی',
@@ -94,7 +114,7 @@ export function Dashboard() {
       q: templates,
       hint: 'الگوهای OTP و متنی مشتریان.',
     },
-  ].filter(Boolean) as { key: string; title: string; href: string; icon: LucideIcon; q: typeof kyc | typeof topups; hint: string }[];
+  ].filter(Boolean) as { key: string; title: string; href: string; icon: LucideIcon; q: typeof kyc | typeof topups | typeof ambiguous; hint: string }[];
 
   return (
     <>
@@ -105,7 +125,7 @@ export function Dashboard() {
           <h2 id="queues-title" className="text-base font-semibold">
             کارهای در انتظار
           </h2>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {queues.map(({ key, q, ...rest }) => (
               <QueueCard key={key} {...rest} loading={q.isPending} count={q.data?.items.length} more={!!q.data?.nextCursor} />
             ))}
@@ -163,8 +183,8 @@ export function Dashboard() {
         </h2>
         <EmptyState
           icon={ActivityIcon}
-          title="به‌زودی (اسپرینت ۳)"
-          description="ارسال امروز، نرخ تحویل به تفکیک ارائه‌دهنده و اپراتور، عمق صف‌ها و درآمد و هزینه پس از اضافه شدن messaging.yaml به قرارداد Admin API نمایش داده می‌شوند."
+          title="به‌زودی"
+          description="ارسال امروز، نرخ تحویل به تفکیک ارائه‌دهنده و اپراتور، عمق صف‌ها و درآمد و هزینه پس از اضافه شدن endpoint آمار (گزارش‌ها) به Admin API نمایش داده می‌شوند. تا آن زمان، پیشرفت هر ارسال در «درخواست‌های ارسال» دیده می‌شود."
         />
       </section>
     </>

@@ -2,19 +2,26 @@ import {
   AudioLinesIcon,
   BadgePercentIcon,
   BarChart3Icon,
+  BanIcon,
+  CircleHelpIcon,
   FileTextIcon,
+  FilterIcon,
   HistoryIcon,
+  InboxIcon,
   LayoutDashboardIcon,
+  ListChecksIcon,
   MapPinnedIcon,
   MessagesSquareIcon,
   PhoneIcon,
   ReceiptIcon,
+  RouteIcon,
   ServerCogIcon,
   SettingsIcon,
   ShieldCheckIcon,
   SlidersHorizontalIcon,
   UsersIcon,
   WalletIcon,
+  WebhookIcon,
   type LucideIcon,
 } from 'lucide-react';
 import type { Permission } from '@/api/core/model';
@@ -25,6 +32,8 @@ export interface NavItem {
   icon: LucideIcon;
   /** Shown when the admin holds this permission (undefined = every admin). */
   permission?: Permission;
+  /** Shown when the admin holds any of these (pages whose tabs need different permissions). */
+  anyPermission?: readonly Permission[];
   /** Placeholder for a later sprint. */
   soon?: boolean;
 }
@@ -40,14 +49,29 @@ export const NAV: NavGroup[] = [
     items: [{ href: '/', label: 'داشبورد', icon: LayoutDashboardIcon }],
   },
   {
-    label: 'مشتریان و ارسال',
+    label: 'مشتریان',
     items: [
       { href: '/tenants', label: 'مشتریان', icon: UsersIcon, permission: 'tenants.read' },
       { href: '/lines', label: 'خطوط', icon: PhoneIcon, permission: 'lines.read' },
       { href: '/templates', label: 'الگوها', icon: FileTextIcon, permission: 'templates.read' },
-      { href: '/messages', label: 'پیام‌ها', icon: MessagesSquareIcon, permission: 'messages.read', soon: true },
+    ],
+  },
+  {
+    label: 'ارسال و دریافت',
+    items: [
+      { href: '/messages', label: 'پیام‌ها', icon: MessagesSquareIcon, permission: 'messages.read' },
+      { href: '/message-requests', label: 'درخواست‌های ارسال', icon: ListChecksIcon, permission: 'messages.read' },
+      { href: '/ambiguous', label: 'پیام‌های نامشخص', icon: CircleHelpIcon, permission: 'messages.read' },
+      { href: '/inbound', label: 'پیام‌های دریافتی', icon: InboxIcon, permission: 'messages.read' },
       { href: '/smart', label: 'ارسال هوشمند', icon: MapPinnedIcon, permission: 'smart.manage', soon: true },
       { href: '/voice', label: 'ارسال صوتی', icon: AudioLinesIcon, permission: 'voice.manage', soon: true },
+    ],
+  },
+  {
+    label: 'انطباق و محتوا',
+    items: [
+      { href: '/blacklist', label: 'لیست سیاه و انصراف', icon: BanIcon, permission: 'messages.read' },
+      { href: '/content-rules', label: 'قواعد محتوا', icon: FilterIcon, permission: 'messages.read' },
     ],
   },
   {
@@ -61,7 +85,11 @@ export const NAV: NavGroup[] = [
   },
   {
     label: 'فنی',
-    items: [{ href: '/providers', label: 'ارائه‌دهنده‌ها', icon: ServerCogIcon, permission: 'providers.read' }],
+    items: [
+      { href: '/providers', label: 'ارائه‌دهنده‌ها', icon: ServerCogIcon, permission: 'providers.read' },
+      { href: '/routing', label: 'مسیریابی', icon: RouteIcon, permission: 'providers.read' },
+      { href: '/webhooks', label: 'وب‌هوک‌ها', icon: WebhookIcon, anyPermission: ['tenants.read', 'messages.read'] },
+    ],
   },
   {
     label: 'مدیریت',
@@ -75,7 +103,8 @@ export const NAV: NavGroup[] = [
 ];
 
 export function visibleNav(can: (p: Permission) => boolean): NavGroup[] {
-  return NAV.map((g) => ({ ...g, items: g.items.filter((i) => !i.permission || can(i.permission)) })).filter((g) => g.items.length > 0);
+  const allowed = (i: NavItem) => (!i.permission || can(i.permission)) && (!i.anyPermission || i.anyPermission.some(can));
+  return NAV.map((g) => ({ ...g, items: g.items.filter(allowed) })).filter((g) => g.items.length > 0);
 }
 
 export function isActive(pathname: string, href: string) {

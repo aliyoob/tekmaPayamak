@@ -87,6 +87,18 @@ export const problemMessages: Record<string, string> = {
   // templates
   invalid_placeholders: 'جای‌نگهدارها باید پشت سر هم از {0} شروع شوند.',
   template_not_approved: 'شناسه ارائه‌دهنده فقط برای الگوی تأییدشده ثبت می‌شود.',
+
+  // messaging (messaging.yaml)
+  not_ambiguous: 'وضعیت این پیام دیگر «نامشخص» نیست (احتمالاً گزارش تحویل رسیده است). صفحه را بازخوانی کنید.',
+  not_cancelable: 'هیچ پیامی از این درخواست قابل لغو نیست؛ همه پیام‌ها ارسال یا تمام شده‌اند.',
+  content_rejected: 'متن پیام با یکی از قواعد محتوا رد شد.',
+  unknown_account: 'یکی از حساب‌های ارائه‌دهنده انتخاب‌شده وجود ندارد.',
+  invalid_url: 'نشانی وب‌هوک باید یک نشانی کامل https و عمومی باشد.',
+  invalid_events: 'حداقل یک رویداد معتبر برای وب‌هوک انتخاب کنید.',
+  endpoint_deleted: 'وب‌هوک مقصد این ارسال حذف شده و ارسال دوباره ممکن نیست.',
+
+  // smpp (smpp.yaml)
+  not_smpp: 'این حساب از نوع SMPP نیست.',
 };
 
 const fieldErrorMessages: Record<string, string> = {
@@ -101,6 +113,8 @@ const fieldErrorMessages: Record<string, string> = {
   invalid_type: 'نوع مقدار نادرست است.',
   unknown_field: 'این فیلد شناخته‌شده نیست.',
   invalid_mobile: 'شماره موبایل نامعتبر است.',
+  invalid_number: 'شماره موبایل ایران نامعتبر است.',
+  invalid_regex: 'عبارت منظم معتبر نیست (نحو RE2 زبان Go).',
   invalid_email: 'ایمیل نامعتبر است.',
   duplicate: 'مقدار تکراری است.',
   not_allowed: 'این مقدار مجاز نیست.',

@@ -10,18 +10,26 @@ import { getSettingsMock } from '@/api/core/settings/settings.msw';
 import { getTemplatesMock } from '@/api/core/templates/templates.msw';
 import { getTenantsMock } from '@/api/core/tenants/tenants.msw';
 import { getWalletMock } from '@/api/core/wallet/wallet.msw';
+import { getComplianceMock } from '@/api/messaging/compliance/compliance.msw';
+import { getInboundMock } from '@/api/messaging/inbound/inbound.msw';
+import { getMessagesMock } from '@/api/messaging/messages/messages.msw';
+import { getRoutingMock } from '@/api/messaging/routing/routing.msw';
+import { getWebhooksMock } from '@/api/messaging/webhooks/webhooks.msw';
+import { getSmppMock } from '@/api/smpp/smpp/smpp.msw';
 import { adminHandlers } from './admins';
 import { authHandlers } from './auth';
 import { lineHandlers } from './lines';
+import { messagingHandlers } from './messaging';
 import { miscHandlers } from './misc';
 import { providerHandlers } from './providers';
+import { smppHandlers } from './smpp';
 import { tenantHandlers } from './tenants';
 import { walletHandlers } from './wallet';
 
 /**
  * Stateful handlers (src/mocks/db.ts) first; the orval-generated faker
  * handlers answer anything they do not cover (e.g. an operation added to
- * core.yaml after the last `pnpm generate`... once regenerated).
+ * a spec after the last `pnpm generate`... once regenerated).
  */
 export const statefulHandlers = [
   ...authHandlers,
@@ -31,6 +39,8 @@ export const statefulHandlers = [
   ...providerHandlers,
   ...walletHandlers,
   ...miscHandlers,
+  ...messagingHandlers,
+  ...smppHandlers,
 ];
 
 export const generatedHandlers = [
@@ -46,6 +56,12 @@ export const generatedHandlers = [
   ...getTemplatesMock(),
   ...getAuditMock(),
   ...getSettingsMock(),
+  ...getMessagesMock(),
+  ...getInboundMock(),
+  ...getComplianceMock(),
+  ...getRoutingMock(),
+  ...getWebhooksMock(),
+  ...getSmppMock(),
 ];
 
 export const handlers = [...statefulHandlers, ...generatedHandlers];

@@ -14,13 +14,25 @@ describe('RBAC navigation', () => {
     expect(hrefs).not.toContain('/providers');
     expect(hrefs).not.toContain('/admins');
     expect(hrefs).not.toContain('/settings');
+    expect(hrefs).not.toContain('/messages');
+    expect(hrefs).not.toContain('/blacklist');
   });
 
   it('shows operations providers and lines but not money', () => {
     const hrefs = labelsFor('operations');
-    expect(hrefs).toEqual(expect.arrayContaining(['/providers', '/lines', '/settings', '/messages', '/smart', '/voice']));
+    expect(hrefs).toEqual(
+      expect.arrayContaining(['/providers', '/routing', '/lines', '/settings', '/messages', '/message-requests', '/ambiguous', '/inbound', '/smart', '/voice']),
+    );
     expect(hrefs).not.toContain('/topups');
     expect(hrefs).not.toContain('/tenants');
+  });
+
+  it('shows pages with several permissions when any one is held', () => {
+    // operations: messages.read only → webhook deliveries; support: tenants.read → endpoints.
+    expect(labelsFor('operations')).toContain('/webhooks');
+    expect(labelsFor('support')).toContain('/webhooks');
+    expect(labelsFor('compliance')).toEqual(expect.arrayContaining(['/blacklist', '/content-rules', '/webhooks']));
+    expect(labelsFor('compliance')).not.toContain('/routing');
   });
 
   it('marks nested routes active', () => {
