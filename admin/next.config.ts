@@ -9,6 +9,8 @@ const adminApiOrigin = process.env.ADMIN_API_ORIGIN ?? 'http://127.0.0.1:8081';
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // `next dev` would otherwise write an AGENTS.md into the project on every start.
+  agentRules: false,
   async rewrites() {
     return [
       {

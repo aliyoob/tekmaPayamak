@@ -93,20 +93,32 @@ function SessionWatcher() {
 
 /** In mock mode nothing may fetch before the MSW worker intercepts /admin/v1. */
 function MockGate({ children }: { children: ReactNode }) {
-  const [ready, setReady] = useState(!IS_MOCK);
+  const [state, setState] = useState<'starting' | 'ready' | 'failed'>(IS_MOCK ? 'starting' : 'ready');
   useEffect(() => {
     if (!IS_MOCK) return;
     let cancelled = false;
     void import('@/mocks/browser')
       .then(({ startMockWorker }) => startMockWorker())
-      .then(() => {
-        if (!cancelled) setReady(true);
-      });
+      .then(
+        () => !cancelled && setState('ready'),
+        // e.g. service workers disabled (private window, embedded browser): say so instead of spinning forever.
+        () => !cancelled && setState('failed'),
+      );
     return () => {
       cancelled = true;
     };
   }, []);
-  if (!ready) return <FullPageSpinner label="در حال آماده‌سازی داده‌های آزمایشی…" />;
+  if (state === 'failed')
+    return (
+      <div className="flex min-h-svh flex-col items-center justify-center gap-2 p-6 text-center" role="alert">
+        <p className="font-medium">داده‌های آزمایشی بارگذاری نشد.</p>
+        <p className="max-w-md text-sm text-muted-foreground">
+          حالت آزمایشی به Service Worker مرورگر نیاز دارد که در این مرورگر یا پنجره (مثلاً پنجره خصوصی) در دسترس نیست. مرورگر دیگری را امتحان کنید یا پنل را در
+          حالت واقعی (pnpm dev:real) اجرا کنید.
+        </p>
+      </div>
+    );
+  if (state === 'starting') return <FullPageSpinner label="در حال آماده‌سازی داده‌های آزمایشی…" />;
   return <>{children}</>;
 }
 
