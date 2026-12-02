@@ -81,7 +81,9 @@ func (w *MaintenanceWorker) Work(ctx context.Context, _ *river.Job[MaintenanceAr
 }
 
 // Timeout bounds one run.
-func (w *MaintenanceWorker) Timeout(*river.Job[MaintenanceArgs]) time.Duration { return 5 * time.Minute }
+func (w *MaintenanceWorker) Timeout(*river.Job[MaintenanceArgs]) time.Duration {
+	return 5 * time.Minute
+}
 
 // Maintain purges expired raw answers and expires stale liveness sessions.
 func (s *Service) Maintain(ctx context.Context) error {

@@ -34,7 +34,9 @@ type cachedResult struct {
 	Reason Reason          `json:"reason,omitempty"`
 }
 
-func checkAAD(kind CheckKind, inputHash string) string { return "kyc_checks:" + string(kind) + ":" + inputHash }
+func checkAAD(kind CheckKind, inputHash string) string {
+	return "kyc_checks:" + string(kind) + ":" + inputHash
+}
 
 // inquire runs one inquiry with the result cache (Options.CacheTTL): a
 // definitive answer (pass or fail) for the same kind, provider and input

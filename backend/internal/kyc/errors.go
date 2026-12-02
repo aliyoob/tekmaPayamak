@@ -57,7 +57,9 @@ type LimitError struct {
 	RetryAfter time.Duration
 }
 
-func (e *LimitError) Error() string { return "kyc: " + e.Code + ", retry after " + e.RetryAfter.String() }
+func (e *LimitError) Error() string {
+	return "kyc: " + e.Code + ", retry after " + e.RetryAfter.String()
+}
 
 // Limit codes.
 const (

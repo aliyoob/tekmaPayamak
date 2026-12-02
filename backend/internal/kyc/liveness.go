@@ -276,4 +276,3 @@ func lastLivenessFailed(ctx context.Context, q db.Querier, tenantID string) (boo
 	}
 	return status == SessionFailed, nil
 }
-
