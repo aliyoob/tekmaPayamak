@@ -213,7 +213,8 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("list page = %v", list)
 	}
 	_, reqv := c.do(http.MethodGet, "/v1/message-requests/"+out["requestId"].(string), nil, nil)
-	if counts := reqv["statusCounts"].(map[string]any); counts["DELIVERED"].(float64) != 2 {
+	if counts := reqv["statusCounts"].(map[string]any); counts["DELIVERED"].(float64) != 2 ||
+		reqv["recipients"] != float64(2) || reqv["rejected"] != float64(1) { // recipients = messages created
 		t.Fatalf("request progress = %v", reqv)
 	}
 	checkListing(t, c, "/v1/lines", func(it map[string]any) bool {

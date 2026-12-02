@@ -262,7 +262,7 @@ func toAdminRequest(r messaging.RequestSummary) msgadmingen.AdminMessageRequest 
 		Source: msgadmingen.RequestSource(r.Source), Kind: msgadmingen.RequestKind(r.Kind),
 		TrafficClass: msgadmingen.TrafficClass(r.Class), Sender: r.LineNumber, Sandbox: !r.Live,
 		Body: nullable.NewNullNullable[string](), TemplateId: nuuid(r.TemplateID), ClientRef: nstr(r.ClientRef),
-		Flagged: r.Flagged, SendAt: ntime(r.SendAt), CanceledAt: ntime(r.CanceledAt), Recipients: r.RecipientsTotal,
+		Flagged: r.Flagged, SendAt: ntime(r.SendAt), CanceledAt: ntime(r.CanceledAt), Recipients: r.Created(),
 		Rejected: r.RejectedTotal, HoldAmount: int64(r.HoldAmount), StatusCounts: r.StatusCounts, CreatedAt: r.CreatedAt}
 	if r.Kind != messaging.KindOTP && r.Body != "" { // OTP texts carry codes
 		out.Body = nullable.NewNullableWithValue(r.Body)

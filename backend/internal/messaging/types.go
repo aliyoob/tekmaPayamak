@@ -70,14 +70,19 @@ type Request struct {
 	Params          []string
 	SendAt          *time.Time
 	ClientRef       string
-	RecipientsTotal int
-	RejectedTotal   int
+	RecipientsTotal int // recipients (sms/otp) or messages (p2p) in the call, rejected ones included
+	RejectedTotal   int // skipped at intake (Rejection), never stored as messages
 	HoldID          string
 	HoldAmount      money.Rial
 	Flagged         bool
 	CanceledAt      *time.Time
 	CreatedAt       time.Time
 }
+
+// Created is the number of messages the request created: every recipient
+// of the call is either a message or a rejection. The APIs report it as
+// `recipients` ("Messages created"), next to `rejected`.
+func (r *Request) Created() int { return r.RecipientsTotal - r.RejectedTotal }
 
 // Message is one recipient of a request (messages row).
 type Message struct {

@@ -266,7 +266,7 @@ func (s *server) GetMessageRequest(ctx context.Context, req publicgen.GetMessage
 	return publicgen.GetMessageRequest200JSONResponse(publicgen.MessageRequest{Id: uuid.MustParse(r.ID),
 		Kind: publicgen.RequestKind(r.Kind), Sender: r.LineNumber, Sandbox: !r.Live, ClientRef: nullStr(r.ClientRef),
 		CreatedAt: r.CreatedAt, SendAt: nullTime(r.SendAt), CanceledAt: nullTime(r.CanceledAt),
-		Recipients: r.RecipientsTotal, Rejected: r.RejectedTotal, TotalPrice: int64(r.HoldAmount), StatusCounts: counts}), nil
+		Recipients: r.Created(), Rejected: r.RejectedTotal, TotalPrice: int64(r.HoldAmount), StatusCounts: counts}), nil
 }
 
 // CancelMessageRequest implements publicgen.StrictServerInterface.
