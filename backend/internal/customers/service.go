@@ -20,6 +20,7 @@ import (
 	"tekmapayamak/internal/notify"
 	"tekmapayamak/internal/platform/clock"
 	"tekmapayamak/internal/platform/db"
+	"tekmapayamak/internal/platform/msisdn"
 	"tekmapayamak/internal/platform/secretbox"
 	"tekmapayamak/internal/tenant"
 )
@@ -241,6 +242,24 @@ func (s *Service) MobileRegistered(ctx context.Context, m string) (bool, error) 
 	var ok bool
 	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM customer_users WHERE mobile = $1)`, m).Scan(&ok)
 	return ok, err
+}
+
+// UserIDByMobile returns the id of the user with mobile (any input form),
+// or ErrNotFound.
+func (s *Service) UserIDByMobile(ctx context.Context, q db.Querier, mobile string) (string, error) {
+	m, err := msisdn.Normalize(mobile)
+	if err != nil {
+		return "", ErrNotFound
+	}
+	var id uuid.UUID
+	err = q.QueryRow(ctx, `SELECT id FROM customer_users WHERE mobile = $1`, m).Scan(&id)
+	if db.IsNotFound(err) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return id.String(), nil
 }
 
 // Membership is one account of a user (AccountMembership in the spec).
