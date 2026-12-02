@@ -119,6 +119,13 @@ type Config struct {
 	// providers (jibit, zibal) are added in sprint 6; dev and test never call
 	// them.
 	KYCProvider string
+	// NotifySystemTenantID (NOTIFY_SYSTEM_TENANT_ID, optional UUID) is the
+	// internal customer account that system SMS (one-time codes, portal
+	// alerts) are sent from, through messaging with its default service line
+	// (internal/notify; plan §5). Empty = no system SMS is sent: dev and test
+	// still record every system message in the dev outbox; staging and prod
+	// require it when PortalAddr is set (signup and login need codes).
+	NotifySystemTenantID string
 
 	// LogLevel is one of debug|info|warn|warning|error (case-insensitive).
 	LogLevel string
@@ -179,6 +186,7 @@ func Load() (Config, error) {
 		PortalPublicURL:          strings.TrimRight(strings.TrimSpace(os.Getenv("PORTAL_PUBLIC_URL")), "/"),
 		PaymentGateway:           strings.TrimSpace(os.Getenv("PAYMENT_GATEWAY")),
 		KYCProvider:              strings.TrimSpace(os.Getenv("KYC_PROVIDER")),
+		NotifySystemTenantID:     strings.TrimSpace(os.Getenv("NOTIFY_SYSTEM_TENANT_ID")),
 		LogLevel:                 getenv("LOG_LEVEL", "info"),
 		LogFormat:                getenv("LOG_FORMAT", "json"),
 		SecretboxKeys:            os.Getenv("SECRETBOX_KEYS"),
@@ -282,6 +290,13 @@ func (c Config) Validate() error {
 		default:
 			errs = append(errs, fmt.Errorf("%s: unknown value %q (want empty or fake; real adapters are not built yet)", v.name, v.value))
 		}
+	}
+	if c.NotifySystemTenantID != "" {
+		if !isUUID(c.NotifySystemTenantID) {
+			errs = append(errs, fmt.Errorf("NOTIFY_SYSTEM_TENANT_ID: %q is not a UUID", c.NotifySystemTenantID))
+		}
+	} else if c.IsProdLike() && c.PortalAddr != "" {
+		errs = append(errs, fmt.Errorf("NOTIFY_SYSTEM_TENANT_ID is required in %s when PORTAL_ADDR is set (portal one-time codes are sent from it)", c.Env))
 	}
 	if c.ShutdownTimeout <= 0 {
 		errs = append(errs, fmt.Errorf("SHUTDOWN_TIMEOUT: must be > 0, got %s", c.ShutdownTimeout))
@@ -411,6 +426,26 @@ func (c Config) PortalOrigin() string {
 
 // IsProdLike reports whether the environment handles real traffic.
 func (c Config) IsProdLike() bool { return c.Env == EnvProd || c.Env == EnvStaging }
+
+// isUUID reports whether s is a UUID in its canonical 36-character form.
+func isUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i, r := range s {
+		switch i {
+		case 8, 13, 18, 23:
+			if r != '-' {
+				return false
+			}
+		default:
+			if !strings.ContainsRune("0123456789abcdefABCDEF", r) {
+				return false
+			}
+		}
+	}
+	return true
+}
 
 // listenHost validates a host:port listen address and returns its host.
 func listenHost(key, addr string) (string, error) {
