@@ -855,11 +855,15 @@ export const getDecideTopupUrl = (topupId: string) => {
 };
 
 /**
- * Four-eyes (409 `four_eyes_violation`): the deciding admin must not be
- * the creator, nor an admin whose account the creator created
- * (createAdmin) or whose password the creator reset
- * (resetAdminPassword), since the creator may have held that account's
- * temporary password. Applies to approve and reject alike. Only
+ * Four-eyes (409 `four_eyes_violation`): the deciding admin must be
+ * independent of the creator. Not independent: the same admin; an admin
+ * whose account the creator created (createAdmin) or whose password the
+ * creator reset (resetAdminPassword); the admin who created the
+ * creator's account or reset its password; two admins whose credentials
+ * one admin issued; and the same through chains of issued admins. The
+ * issuer may have held the other account's temporary password. The
+ * problem's `detail` says which link applies. Applies to approve and
+ * reject alike. Only
  * `pending` top-ups can be decided (409 `already_decided`). Approval
  * credits the wallet in the same transaction (ledger ref `topup:<id>`).
  * `note` is required for reject (422 `note_required`).
@@ -909,11 +913,15 @@ export type DecideTopupMutationError = ErrorType<
 export type DecideTopupMutationVariables = { topupId: string; data: BodyType<DecisionRequest> };
 
 /**
- * Four-eyes (409 `four_eyes_violation`): the deciding admin must not be
- * the creator, nor an admin whose account the creator created
- * (createAdmin) or whose password the creator reset
- * (resetAdminPassword), since the creator may have held that account's
- * temporary password. Applies to approve and reject alike. Only
+ * Four-eyes (409 `four_eyes_violation`): the deciding admin must be
+ * independent of the creator. Not independent: the same admin; an admin
+ * whose account the creator created (createAdmin) or whose password the
+ * creator reset (resetAdminPassword); the admin who created the
+ * creator's account or reset its password; two admins whose credentials
+ * one admin issued; and the same through chains of issued admins. The
+ * issuer may have held the other account's temporary password. The
+ * problem's `detail` says which link applies. Applies to approve and
+ * reject alike. Only
  * `pending` top-ups can be decided (409 `already_decided`). Approval
  * credits the wallet in the same transaction (ledger ref `topup:<id>`).
  * `note` is required for reject (422 `note_required`).
@@ -1204,9 +1212,9 @@ export const getDecideAdjustmentUrl = (adjustmentId: string) => {
 
 /**
  * Four-eyes (409 `four_eyes_violation`): same rule as decideTopup — the
- * deciding admin must not be the requester, nor an admin whose account
- * the requester created or whose password the requester reset; applies
- * to approve and reject alike. Only `pending` requests can be decided
+ * deciding admin must be independent of the requester (neither issued
+ * the other's credentials and no admin issued both, also through
+ * chains); applies to approve and reject alike. Only `pending` requests can be decided
  * (409 `already_decided`). Approval posts the ledger transaction (ref
  * `adjustment:<id>`); a debit larger than the available balance → 422
  * `insufficient_funds` and the request stays pending. `note` is required
@@ -1262,9 +1270,9 @@ export type DecideAdjustmentMutationVariables = { adjustmentId: string; data: Bo
 
 /**
  * Four-eyes (409 `four_eyes_violation`): same rule as decideTopup — the
- * deciding admin must not be the requester, nor an admin whose account
- * the requester created or whose password the requester reset; applies
- * to approve and reject alike. Only `pending` requests can be decided
+ * deciding admin must be independent of the requester (neither issued
+ * the other's credentials and no admin issued both, also through
+ * chains); applies to approve and reject alike. Only `pending` requests can be decided
  * (409 `already_decided`). Approval posts the ledger transaction (ref
  * `adjustment:<id>`); a debit larger than the available balance → 422
  * `insufficient_funds` and the request stays pending. `note` is required

@@ -185,8 +185,9 @@ export const getCreateAdminUrl = () => {
  * The temporary password is returned once and expires at
  * `temporaryPasswordExpiresAt`. The new admin must enroll TOTP and change
  * the password at first login (`mustChangePassword`). Duplicate email or
- * mobile → 409 `admin_exists`. The creator is recorded: the new admin can
- * never approve a top-up or adjustment the creator requested (409
+ * mobile → 409 `admin_exists`. The creator is recorded: from then on the
+ * new admin and the creator (and any other admin the creator issued)
+ * can never decide each other's top-ups or adjustments (409
  * `four_eyes_violation`, see decideTopup).
  *
  * Planned (not in this version): deliver the temporary password out of
@@ -239,8 +240,9 @@ export type CreateAdminMutationVariables = { data: BodyType<AdminCreate> };
  * The temporary password is returned once and expires at
  * `temporaryPasswordExpiresAt`. The new admin must enroll TOTP and change
  * the password at first login (`mustChangePassword`). Duplicate email or
- * mobile → 409 `admin_exists`. The creator is recorded: the new admin can
- * never approve a top-up or adjustment the creator requested (409
+ * mobile → 409 `admin_exists`. The creator is recorded: from then on the
+ * new admin and the creator (and any other admin the creator issued)
+ * can never decide each other's top-ups or adjustments (409
  * `four_eyes_violation`, see decideTopup).
  *
  * Planned (not in this version): deliver the temporary password out of
@@ -502,8 +504,9 @@ export const getResetAdminPasswordUrl = (adminId: string) => {
  * all of the target's sessions are revoked and `mustChangePassword` is
  * set. TOTP is kept (reset it separately if the device is lost). Not
  * allowed on oneself (409 `self_change_forbidden`; use /auth/password).
- * The resetting admin is recorded: the target can never approve a top-up
- * or adjustment that admin requested (409 `four_eyes_violation`, see
+ * The resetting admin is recorded: from then on the target and the
+ * resetting admin (and any other admin it issued) can never decide each
+ * other's top-ups or adjustments (409 `four_eyes_violation`, see
  * decideTopup).
  *
  * Planned (not in this version): deliver the temporary password out of
@@ -556,8 +559,9 @@ export type ResetAdminPasswordMutationVariables = { adminId: string };
  * all of the target's sessions are revoked and `mustChangePassword` is
  * set. TOTP is kept (reset it separately if the device is lost). Not
  * allowed on oneself (409 `self_change_forbidden`; use /auth/password).
- * The resetting admin is recorded: the target can never approve a top-up
- * or adjustment that admin requested (409 `four_eyes_violation`, see
+ * The resetting admin is recorded: from then on the target and the
+ * resetting admin (and any other admin it issued) can never decide each
+ * other's top-ups or adjustments (409 `four_eyes_violation`, see
  * decideTopup).
  *
  * Planned (not in this version): deliver the temporary password out of
