@@ -2307,7 +2307,10 @@ components:
         - smart.manage
         - voice.manage
         - reports.read
-      x-enum-varnames: [TenantsRead, TenantsWrite, TenantsKYC, APIKeysManage, LinesRead, LinesWrite, ProvidersRead, ProvidersManage, WalletRead, TopupCreate, TopupApprove, AdjustCreate, AdjustApprove, PriceListsRead, PriceListsWrite, TemplatesRead, TemplatesReview, AdminsRead, AdminsManage, AuditRead, SettingsRead, SettingsManage, MessagesRead, MessagesManage, ModerationReview, SmartManage, VoiceManage, ReportsRead]
+        - kyc.review
+        - kyc.export
+        - support.manage
+      x-enum-varnames: [TenantsRead, TenantsWrite, TenantsKYC, APIKeysManage, LinesRead, LinesWrite, ProvidersRead, ProvidersManage, WalletRead, TopupCreate, TopupApprove, AdjustCreate, AdjustApprove, PriceListsRead, PriceListsWrite, TemplatesRead, TemplatesReview, AdminsRead, AdminsManage, AuditRead, SettingsRead, SettingsManage, MessagesRead, MessagesManage, ModerationReview, SmartManage, VoiceManage, ReportsRead, KYCReview, KYCExport, SupportManage]
     RoleName:
       type: string
       description: |
@@ -2317,9 +2320,10 @@ components:
         - super_admin: every permission
         - finance: wallet.*, pricelists.*, tenants.read, reports.read, audit.read
         - support: tenants.read, tenants.write, apikeys.manage, lines.read,
-          templates.read, messages.read
-        - compliance: tenants.read, tenants.kyc, templates.read,
-          templates.review, moderation.review, messages.read, audit.read
+          templates.read, messages.read, support.manage
+        - compliance: tenants.read, tenants.kyc, kyc.review, kyc.export,
+          templates.read, templates.review, moderation.review, messages.read,
+          audit.read
         - operations: providers.*, lines.*, messages.*, settings.read,
           reports.read, voice.manage, smart.manage
         - read_only: every *.read permission
@@ -2327,8 +2331,8 @@ components:
       x-role-permissions:
         super_admin: ['*']
         finance: [wallet.read, wallet.topup.create, wallet.topup.approve, wallet.adjust.create, wallet.adjust.approve, pricelists.read, pricelists.write, tenants.read, reports.read, audit.read]
-        support: [tenants.read, tenants.write, apikeys.manage, lines.read, templates.read, messages.read]
-        compliance: [tenants.read, tenants.kyc, templates.read, templates.review, moderation.review, messages.read, audit.read]
+        support: [tenants.read, tenants.write, apikeys.manage, lines.read, templates.read, messages.read, support.manage]
+        compliance: [tenants.read, tenants.kyc, templates.read, templates.review, moderation.review, messages.read, audit.read, kyc.review, kyc.export]
         operations: [providers.read, providers.manage, lines.read, lines.write, messages.read, messages.manage, settings.read, reports.read, voice.manage, smart.manage]
         read_only: [tenants.read, lines.read, providers.read, wallet.read, pricelists.read, templates.read, admins.read, audit.read, settings.read, messages.read, reports.read]
     Role:

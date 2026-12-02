@@ -52,6 +52,12 @@ const (
 	PermSmartManage      Permission = "smart.manage"
 	PermVoiceManage      Permission = "voice.manage"
 	PermReportsRead      Permission = "reports.read"
+	// Customer portal (docs/customer-panel-plan.md §4.8): the KYC review
+	// queue and decisions, exporting a sender's identity file for
+	// authorities, and support tickets / line requests.
+	PermKYCReview     Permission = "kyc.review"
+	PermKYCExport     Permission = "kyc.export"
+	PermSupportManage Permission = "support.manage"
 )
 
 // allPermissions is every Permission in declaration order.
@@ -62,7 +68,7 @@ var allPermissions = []Permission{
 	PermPriceListsRead, PermPriceListsWrite, PermTemplatesRead, PermTemplatesReview,
 	PermAdminsRead, PermAdminsManage, PermAuditRead, PermSettingsRead, PermSettingsManage,
 	PermMessagesRead, PermMessagesManage, PermModerationReview, PermSmartManage,
-	PermVoiceManage, PermReportsRead,
+	PermVoiceManage, PermReportsRead, PermKYCReview, PermKYCExport, PermSupportManage,
 }
 
 // AllPermissions returns a new slice with every defined Permission in
@@ -100,9 +106,10 @@ func (r Role) Valid() bool {
 //
 //   - super_admin: every permission.
 //   - finance: wallet.*, pricelists.*, tenants.read, reports.read, audit.read.
-//   - support: tenants.read/write, apikeys.manage, lines.read, templates.read, messages.read.
-//   - compliance: tenants.read, tenants.kyc, templates.read/review, moderation.review,
-//     messages.read, audit.read.
+//   - support: tenants.read/write, apikeys.manage, lines.read, templates.read, messages.read,
+//     support.manage.
+//   - compliance: tenants.read, tenants.kyc, kyc.review, kyc.export, templates.read/review,
+//     moderation.review, messages.read, audit.read.
 //   - operations: providers.*, lines.*, messages.*, settings.read, reports.read,
 //     voice.manage, smart.manage.
 //   - read_only: every *.read permission.
@@ -115,11 +122,11 @@ var RolePermissions = map[Role][]Permission{
 	},
 	RoleSupport: {
 		PermTenantsRead, PermTenantsWrite, PermAPIKeysManage,
-		PermLinesRead, PermTemplatesRead, PermMessagesRead,
+		PermLinesRead, PermTemplatesRead, PermMessagesRead, PermSupportManage,
 	},
 	RoleCompliance: {
 		PermTenantsRead, PermTenantsKYC, PermTemplatesRead, PermTemplatesReview,
-		PermModerationReview, PermMessagesRead, PermAuditRead,
+		PermModerationReview, PermMessagesRead, PermAuditRead, PermKYCReview, PermKYCExport,
 	},
 	RoleOperations: {
 		PermProvidersRead, PermProvidersManage, PermLinesRead, PermLinesWrite,
