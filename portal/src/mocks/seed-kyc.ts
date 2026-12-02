@@ -75,9 +75,9 @@ function companyNameFor(nationalId: string) {
   return `شرکت ${COMPANIES[pick(nationalId, 'name', COMPANIES.length)]} (${COMPANY_KINDS[pick(nationalId, 'kind', COMPANY_KINDS.length)]})`;
 }
 
-/** Persian digits phrase of a liveness session: «۴ ۷ ۱ ۹ ۲ ۶». */
+/** Persian digits phrase of a liveness session: «۴۷۱۹۲۶» (six digits, like the server's fake). */
 export function livenessPhrase(): string {
-  return Array.from({ length: 6 }, () => fa(Math.floor(Math.random() * 10))).join(' ');
+  return Array.from({ length: 6 }, () => fa(Math.floor(Math.random() * 10))).join('');
 }
 
 // ------------------------------------------------------------------ state
