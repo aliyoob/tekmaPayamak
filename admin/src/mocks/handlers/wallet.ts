@@ -2,13 +2,14 @@ import type { Adjustment, AdjustmentCreate, DecisionRequest, StoredFile, Topup, 
 import { HttpResponse } from 'msw';
 import { db, newId, nowIso, type MockAdmin } from '../db';
 import { audit, json, paginate, problem, route, validation } from '../http';
-import { samplePayload } from './tenants';
+import { formFile, samplePayload } from './tenants';
 
 /**
  * Four-eyes (core.yaml decideTopup): the decider must not be the requester,
  * nor an admin the requester created or whose password the requester reset.
  */
-function violatesFourEyes(decider: MockAdmin, requesterId: string) {
+/** Four-eyes as the mock models it (the server also follows credential chains). */
+export function violatesFourEyes(decider: MockAdmin, requesterId: string) {
   return decider.id === requesterId || decider.createdBy === requesterId || decider.passwordResetBy.includes(requesterId);
 }
 
@@ -113,13 +114,13 @@ export const walletHandlers = [
 
   route('post', '/topup-receipts', 'wallet.topup.create', async ({ request }) => {
     const form = await request.formData();
-    const file = form.get('file');
-    if (!(file instanceof Blob)) return validation([{ field: 'file', code: 'required', message: 'required' }]);
+    const file = formFile(form.get('file'));
+    if (!file) return validation([{ field: 'file', code: 'required', message: 'required' }]);
     if (file.size > 10 * 1024 * 1024) return problem(413, 'file_too_large');
     if (!['image/jpeg', 'image/png', 'application/pdf'].includes(file.type)) return problem(422, 'unsupported_file_type');
     const stored: StoredFile = {
       id: newId(),
-      fileName: file instanceof File ? file.name : 'receipt',
+      fileName: file.name || 'receipt',
       contentType: file.type as StoredFile['contentType'],
       size: file.size,
       sha256: newId().replaceAll('-', '') + newId().replaceAll('-', ''),

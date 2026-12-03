@@ -40,4 +40,7 @@ export const Permission = {
   SmartManage: 'smart.manage',
   VoiceManage: 'voice.manage',
   ReportsRead: 'reports.read',
+  KYCReview: 'kyc.review',
+  KYCExport: 'kyc.export',
+  SupportManage: 'support.manage',
 } as const;

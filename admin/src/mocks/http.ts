@@ -96,6 +96,9 @@ export const ALL_PERMISSIONS: Permission[] = [
   'smart.manage',
   'voice.manage',
   'reports.read',
+  'kyc.review',
+  'kyc.export',
+  'support.manage',
 ];
 
 /** Mirrors RoleName.x-role-permissions in core.yaml. */
@@ -113,8 +116,18 @@ export const ROLE_PERMISSIONS: Record<RoleName, Permission[]> = {
     'reports.read',
     'audit.read',
   ],
-  support: ['tenants.read', 'tenants.write', 'apikeys.manage', 'lines.read', 'templates.read', 'messages.read'],
-  compliance: ['tenants.read', 'tenants.kyc', 'templates.read', 'templates.review', 'moderation.review', 'messages.read', 'audit.read'],
+  support: ['tenants.read', 'tenants.write', 'apikeys.manage', 'lines.read', 'templates.read', 'messages.read', 'support.manage'],
+  compliance: [
+    'tenants.read',
+    'tenants.kyc',
+    'templates.read',
+    'templates.review',
+    'moderation.review',
+    'messages.read',
+    'audit.read',
+    'kyc.review',
+    'kyc.export',
+  ],
   operations: [
     'providers.read',
     'providers.manage',

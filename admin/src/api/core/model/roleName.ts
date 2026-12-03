@@ -10,9 +10,10 @@
  * - super_admin: every permission
  * - finance: wallet.*, pricelists.*, tenants.read, reports.read, audit.read
  * - support: tenants.read, tenants.write, apikeys.manage, lines.read,
- *   templates.read, messages.read
- * - compliance: tenants.read, tenants.kyc, templates.read,
- *   templates.review, moderation.review, messages.read, audit.read
+ *   templates.read, messages.read, support.manage
+ * - compliance: tenants.read, tenants.kyc, kyc.review, kyc.export,
+ *   templates.read, templates.review, moderation.review, messages.read,
+ *   audit.read
  * - operations: providers.*, lines.*, messages.*, settings.read,
  *   reports.read, voice.manage, smart.manage
  * - read_only: every *.read permission

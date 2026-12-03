@@ -4,14 +4,17 @@
  */
 
 /**
- * not_submitted = no documents; pending = documents uploaded, awaiting
- * review; verified = approved (required for status active); rejected =
- * rejected or revoked (uploading a document resubmits → pending).
+ * not_submitted = no documents; checking = the customer portal's
+ * automatic inquiries are running (api/admin/kyc.yaml); pending =
+ * awaiting review (documents uploaded, or a portal case that needs a
+ * person); verified = approved (required for status active); rejected
+ * = rejected or revoked (uploading a document resubmits → pending).
  */
 export type KycStatus = (typeof KycStatus)[keyof typeof KycStatus];
 
 export const KycStatus = {
   not_submitted: 'not_submitted',
+  checking: 'checking',
   pending: 'pending',
   verified: 'verified',
   rejected: 'rejected',

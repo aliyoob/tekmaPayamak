@@ -21,7 +21,7 @@ func TestPermissionValuesAreUniqueAndValid(t *testing.T) {
 			t.Errorf("%q.Valid() = false", p)
 		}
 	}
-	if got, want := len(seen), 28; got != want {
+	if got, want := len(seen), 31; got != want {
 		t.Errorf("len(AllPermissions()) = %d, want %d (update the list and the spec together)", got, want)
 	}
 	for _, p := range []Permission{"", "tenants", "wallet.adjust", "TENANTS.READ"} {
@@ -50,11 +50,11 @@ func TestRolePermissions(t *testing.T) {
 		}},
 		{RoleSupport, []Permission{
 			PermTenantsRead, PermTenantsWrite, PermAPIKeysManage, PermLinesRead,
-			PermTemplatesRead, PermMessagesRead,
+			PermTemplatesRead, PermMessagesRead, PermSupportManage,
 		}},
 		{RoleCompliance, []Permission{
 			PermTenantsRead, PermTenantsKYC, PermTemplatesRead, PermTemplatesReview,
-			PermAuditRead, PermMessagesRead, PermModerationReview,
+			PermAuditRead, PermMessagesRead, PermModerationReview, PermKYCReview, PermKYCExport,
 		}},
 		{RoleOperations, []Permission{
 			PermLinesRead, PermLinesWrite, PermProvidersRead, PermProvidersManage,
@@ -113,6 +113,7 @@ func TestPermissionsForUnion(t *testing.T) {
 		{"support+compliance", []Role{RoleSupport, RoleCompliance}, []Permission{
 			PermTenantsRead, PermTenantsWrite, PermTenantsKYC, PermAPIKeysManage, PermLinesRead,
 			PermTemplatesRead, PermTemplatesReview, PermAuditRead, PermMessagesRead, PermModerationReview,
+			PermKYCReview, PermKYCExport, PermSupportManage,
 		}},
 		{"duplicate role", []Role{RoleSupport, RoleSupport}, PermissionsFor(RoleSupport)},
 		{"super_admin absorbs others", []Role{RoleReadOnly, RoleSuperAdmin}, AllPermissions()},

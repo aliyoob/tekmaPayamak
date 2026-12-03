@@ -46,7 +46,12 @@ const (
 	CodeWindowClosed        = "sending_window_closed"
 	CodeNotCancelable       = "not_cancelable"
 	CodeNotAmbiguous        = "not_ambiguous"
+	CodeKYCLevelRequired    = "kyc_level_required"
 )
+
+// AdvertisingKYCLevel is the KYC level a tenant needs to send live traffic
+// from an advertising-class line (docs/customer-panel-plan.md §4.2).
+const AdvertisingKYCLevel = 2
 
 // SendInput is one send call, already authenticated. The API layer checks
 // scopes; everything else is checked here.
@@ -67,8 +72,10 @@ type SendInput struct {
 	Params     []string  // KindOTP
 	SendAt     *time.Time
 	ClientRef  string
-	// IdempotencyKey (with APIKeyID) makes the call replayable: the same
-	// key with the same RequestHash returns the original result.
+	// IdempotencyKey makes the call replayable: the same key with the same
+	// RequestHash returns the original result. Keys are unique per API key,
+	// or per tenant for calls without one (panel sends, which put the user
+	// in the key: see PanelSend).
 	IdempotencyKey string
 	RequestHash    string
 }
@@ -122,13 +129,13 @@ func validation(fields ...httpx.FieldError) *httpx.Error {
 // the request, its messages, the wallet hold, the daily-limit counter and
 // the submit jobs commit together or not at all.
 func (s *Service) Send(ctx context.Context, in SendInput) (SendResult, error) {
-	if in.IdempotencyKey != "" && in.APIKeyID != "" {
+	if in.IdempotencyKey != "" {
 		if res, ok, err := s.replay(ctx, in); ok || err != nil {
 			return res, err
 		}
 	}
 	res, err := s.send(ctx, in)
-	if err != nil && in.IdempotencyKey != "" && db.IsUniqueViolation(err, "message_requests_idempotency") {
+	if err != nil && in.IdempotencyKey != "" && isIdempotencyConflict(err) {
 		// A concurrent call with the same key won the race.
 		if res, ok, rerr := s.replay(ctx, in); ok || rerr != nil {
 			return res, rerr
@@ -137,13 +144,29 @@ func (s *Service) Send(ctx context.Context, in SendInput) (SendResult, error) {
 	return res, err
 }
 
+// isIdempotencyConflict reports a lost race for an Idempotency-Key: the
+// unique index of API keys or the one of keyless (panel) calls.
+func isIdempotencyConflict(err error) bool {
+	return db.IsUniqueViolation(err, "message_requests_idempotency") ||
+		db.IsUniqueViolation(err, "message_requests_panel_idempotency")
+}
+
 func (s *Service) replay(ctx context.Context, in SendInput) (SendResult, bool, error) {
 	var (
 		hash *string
 		resp []byte
+		err  error
 	)
-	err := s.DB.QueryRow(ctx, `SELECT request_hash, response FROM message_requests
-		WHERE api_key_id = $1 AND idempotency_key = $2`, in.APIKeyID, in.IdempotencyKey).Scan(&hash, &resp)
+	if in.APIKeyID != "" {
+		err = s.DB.QueryRow(ctx, `SELECT request_hash, response FROM message_requests
+			WHERE api_key_id = $1 AND idempotency_key = $2`, in.APIKeyID, in.IdempotencyKey).Scan(&hash, &resp)
+	} else {
+		if _, perr := ids.Parse(in.TenantID); perr != nil {
+			return SendResult{}, false, nil
+		}
+		err = s.DB.QueryRow(ctx, `SELECT request_hash, response FROM message_requests
+			WHERE tenant_id = $1 AND api_key_id IS NULL AND idempotency_key = $2`, in.TenantID, in.IdempotencyKey).Scan(&hash, &resp)
+	}
 	if db.IsNotFound(err) {
 		return SendResult{}, false, nil
 	}
@@ -170,6 +193,13 @@ type prepared struct {
 }
 
 func prepare(in SendInput) (prepared, error) {
+	return prepareLimits(in, MaxRecipients, MaxP2PMessages)
+}
+
+// prepareLimits is prepare with the recipient limits of the caller: one
+// request (MaxRecipients, MaxP2PMessages) or a whole panel send previewed
+// by Quote.
+func prepareLimits(in SendInput, maxRecipients, maxP2P int) (prepared, error) {
 	var p prepared
 	var fields []httpx.FieldError
 	if len(in.ClientRef) > MaxClientRef {
@@ -177,7 +207,7 @@ func prepare(in SendInput) (prepared, error) {
 	}
 	switch in.Kind {
 	case KindSMS, KindOTP:
-		max := MaxRecipients
+		max := maxRecipients
 		if in.Kind == KindOTP {
 			max = 1
 		}
@@ -194,9 +224,9 @@ func prepare(in SendInput) (prepared, error) {
 			}
 		}
 	case KindP2P:
-		if len(in.P2P) == 0 || len(in.P2P) > MaxP2PMessages {
+		if len(in.P2P) == 0 || len(in.P2P) > maxP2P {
 			fields = append(fields, httpx.FieldError{Field: "messages", Code: "count",
-				Message: "between 1 and " + strconv.Itoa(MaxP2PMessages) + " messages"})
+				Message: "between 1 and " + strconv.Itoa(maxP2P) + " messages"})
 			break
 		}
 		raw, bodies := make([]string, len(in.P2P)), make([]string, len(in.P2P))
@@ -260,13 +290,16 @@ func (s *Service) sendTx(ctx context.Context, tx pgx.Tx, it *intake) (SendResult
 	in := it.in
 	var err error
 	it.tenant, err = s.Tenants.Get(ctx, tx, in.TenantID)
-	if errors.Is(err, tenant.ErrNotFound) || (err == nil && !it.tenant.CanSend()) {
+	if errors.Is(err, tenant.ErrNotFound) || (err == nil && !in.mayUse(it.tenant)) {
 		return SendResult{}, apiErr(http.StatusForbidden, CodeTenantInactive, "Tenant may not send (inactive or KYC not verified)")
 	}
 	if err != nil {
 		return SendResult{}, fmt.Errorf("messaging: load tenant: %w", err)
 	}
 	if err := s.resolveLine(ctx, tx, it); err != nil {
+		return SendResult{}, err
+	}
+	if err := checkKYCLevel(in, it.tenant, it.line); err != nil {
 		return SendResult{}, err
 	}
 	if it.set, err = s.Settings.Get(ctx, tx); err != nil {
@@ -405,6 +438,27 @@ func (s *Service) sendTx(ctx context.Context, tx pgx.Tx, it *intake) (SendResult
 		}
 	}
 	return res, nil
+}
+
+// mayUse reports whether t may make this call: Tenant.CanSend, except
+// that a sandbox call from the customer panel only needs an account that
+// is not suspended or closed (any KYC level may simulate sends).
+func (in SendInput) mayUse(t tenant.Tenant) bool {
+	if in.Source == SourcePanel && !in.Live {
+		return t.Status == tenant.StatusActive || t.Status == tenant.StatusPendingKYC
+	}
+	return t.CanSend()
+}
+
+// checkKYCLevel refuses live traffic on an advertising line below
+// AdvertisingKYCLevel (422 kyc_level_required). Sandbox calls are exempt.
+func checkKYCLevel(in SendInput, t tenant.Tenant, l lines.Line) error {
+	if in.Live && l.Class == lines.ClassAdvertising && t.KYCLevel < AdvertisingKYCLevel {
+		return apiErr(http.StatusUnprocessableEntity, CodeKYCLevelRequired,
+			"Advertising lines need full identity verification (KYC level 2)",
+			httpx.FieldError{Field: "sender", Code: CodeKYCLevelRequired, Message: "advertising line needs KYC level 2"})
+	}
+	return nil
 }
 
 func recipientField(k Kind, i int) string {
@@ -599,12 +653,7 @@ func (s *Service) buildMessages(ctx context.Context, tx pgx.Tx, it *intake, init
 	if in.Kind == KindOTP {
 		channel = billing.ChannelOTP
 	}
-	type quoteKey struct {
-		op    msisdn.Operator
-		enc   smsparts.Encoding
-		parts int
-	}
-	quotes := map[quoteKey]billing.Quote{}
+	pr := s.newPricer(tx, in, channel, it.line.Class, sendTime)
 	routes := map[msisdn.Operator]string{}
 	bodyInfo := smsparts.Count(it.body)
 	msgs := make([]*Message, 0, len(it.p.recipients))
@@ -623,28 +672,11 @@ func (s *Service) buildMessages(ctx context.Context, tx pgx.Tx, it *intake, init
 			m.Parts = it.tplParts
 		}
 
-		k := quoteKey{r.operator, m.Encoding, m.Parts}
-		q, ok := quotes[k]
-		if !ok {
-			var err error
-			q, err = s.Pricer.Quote(ctx, tx, billing.QuoteRequest{TenantID: in.TenantID, Channel: channel,
-				Operator: r.operator, Encoding: m.Encoding, Parts: m.Parts, LineClass: it.line.Class, At: sendTime})
-			switch {
-			case errors.Is(err, billing.ErrNoPrice) && !in.Live:
-				q = billing.Quote{} // sandbox: free when unpriced
-			case errors.Is(err, billing.ErrNoPrice):
-				return nil, apiErr(http.StatusUnprocessableEntity, CodeNoPrice, "No price is configured for this message")
-			case err != nil:
-				return nil, fmt.Errorf("messaging: quote: %w", err)
-			}
-			quotes[k] = q
+		q, err := pr.price(ctx, r.operator, m.Encoding, m.Parts)
+		if err != nil {
+			return nil, err
 		}
 		m.Price, m.Cost, m.PriceListID = q.Charge, q.Cost, q.PriceListID
-		if !in.Live {
-			// Sandbox traffic is free: its prices are 0 everywhere they are
-			// reported (api/public/openapi.yaml, "Sandbox").
-			m.Price, m.Cost = billing.Charge{}, 0
-		}
 
 		if in.Live {
 			acc, ok := routes[r.operator]
@@ -666,6 +698,57 @@ func (s *Service) buildMessages(ctx context.Context, tx pgx.Tx, it *intake, init
 		msgs = append(msgs, m)
 	}
 	return msgs, nil
+}
+
+// pricer prices the recipients of one request (or one quote), caching
+// one billing.Pricer quote per (operator, encoding, parts). Send and Quote
+// share it, so a preview costs exactly what the send holds.
+type pricer struct {
+	s         *Service
+	q         db.Querier
+	tenantID  string
+	live      bool
+	channel   billing.Channel
+	lineClass lines.Class
+	at        time.Time
+	cache     map[pricerKey]billing.Quote
+}
+
+type pricerKey struct {
+	op    msisdn.Operator
+	enc   smsparts.Encoding
+	parts int
+}
+
+func (s *Service) newPricer(q db.Querier, in SendInput, channel billing.Channel, lineClass lines.Class, at time.Time) *pricer {
+	return &pricer{s: s, q: q, tenantID: in.TenantID, live: in.Live, channel: channel, lineClass: lineClass, at: at,
+		cache: map[pricerKey]billing.Quote{}}
+}
+
+// price returns the quote of one recipient's message. Sandbox traffic is
+// free: its Charge and Cost are 0 everywhere they are reported
+// (api/public/openapi.yaml, "Sandbox"), and an unpriced sandbox message is
+// not an error.
+func (p *pricer) price(ctx context.Context, op msisdn.Operator, enc smsparts.Encoding, parts int) (billing.Quote, error) {
+	k := pricerKey{op, enc, parts}
+	if q, ok := p.cache[k]; ok {
+		return q, nil
+	}
+	q, err := p.s.Pricer.Quote(ctx, p.q, billing.QuoteRequest{TenantID: p.tenantID, Channel: p.channel,
+		Operator: op, Encoding: enc, Parts: parts, LineClass: p.lineClass, At: p.at})
+	switch {
+	case errors.Is(err, billing.ErrNoPrice) && !p.live:
+		q = billing.Quote{}
+	case errors.Is(err, billing.ErrNoPrice):
+		return billing.Quote{}, apiErr(http.StatusUnprocessableEntity, CodeNoPrice, "No price is configured for this message")
+	case err != nil:
+		return billing.Quote{}, fmt.Errorf("messaging: quote: %w", err)
+	}
+	if !p.live {
+		q.Charge, q.Cost = billing.Charge{}, 0
+	}
+	p.cache[k] = q
+	return q, nil
 }
 
 // submitKindOf is the submit shape of a request kind (templated reports

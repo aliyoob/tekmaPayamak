@@ -46,6 +46,10 @@ type Wallet struct {
 	pool   *pgxpool.Pool
 	clock  clock.Clock
 	ledger *PGLedger
+	// OnTopupDecided, when set, runs inside the transaction that approves
+	// or rejects a top-up (after the posting and the audit entry), e.g. to
+	// notify the customer. An error rolls the decision back.
+	OnTopupDecided func(ctx context.Context, tx pgx.Tx, t Topup) error
 }
 
 // NewWallet returns the wallet admin service.
@@ -514,8 +518,14 @@ func (w *Wallet) DecideTopup(ctx context.Context, id string, approve bool, note,
 		if out, err = w.GetTopup(ctx, tx, id); err != nil {
 			return err
 		}
-		return audit.Record(ctx, tx, now, audit.Entry{Action: "topup." + map[bool]string{true: "approve", false: "reject"}[approve],
-			EntityType: "topup", EntityID: id, Before: t, After: out})
+		if err := audit.Record(ctx, tx, now, audit.Entry{Action: "topup." + map[bool]string{true: "approve", false: "reject"}[approve],
+			EntityType: "topup", EntityID: id, Before: t, After: out, TenantID: t.TenantID}); err != nil {
+			return err
+		}
+		if w.OnTopupDecided != nil {
+			return w.OnTopupDecided(ctx, tx, out)
+		}
+		return nil
 	})
 	return out, err
 }

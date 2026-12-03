@@ -51,6 +51,11 @@ type Record struct {
 	ContactEmail      string
 	Status            Status
 	KYCStatus         KYCStatus
+	KYCLevel          int
+	LegalName         string
+	EconomicCode      string
+	RegisteredAddress string
+	PostalCode        string
 	KYCNote           string
 	KYCReviewedAt     time.Time
 	KYCReviewedBy     string
@@ -83,7 +88,8 @@ func (s *Service) now() time.Time { return s.clock.Now().UTC() }
 const tenantCols = `id, name, type, coalesce(national_id, ''), coalesce(contact_name, ''), contact_mobile,
 	coalesce(contact_email, ''), status, kyc_status, coalesce(kyc_note, ''), kyc_reviewed_at,
 	coalesce(kyc_reviewed_by::text, ''), coalesce(price_list_id::text, ''), daily_message_limit, max_tps,
-	refund_undelivered, coalesce(note, ''), created_at, updated_at`
+	refund_undelivered, coalesce(note, ''), created_at, updated_at, kyc_level, coalesce(legal_name, ''),
+	coalesce(economic_code, ''), coalesce(registered_address, ''), coalesce(postal_code, '')`
 
 func scanTenant(row pgx.Row) (Record, error) {
 	var r Record
@@ -92,7 +98,8 @@ func scanTenant(row pgx.Row) (Record, error) {
 	var reviewedAt *time.Time
 	if err := row.Scan(&id, &r.Name, &typ, &r.NationalID, &r.ContactName, &r.ContactMobile, &r.ContactEmail,
 		&status, &kyc, &r.KYCNote, &reviewedAt, &r.KYCReviewedBy, &r.PriceListID, &r.DailyMessageLimit, &r.MaxTPS,
-		&r.RefundUndelivered, &r.Note, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		&r.RefundUndelivered, &r.Note, &r.CreatedAt, &r.UpdatedAt, &r.KYCLevel, &r.LegalName, &r.EconomicCode,
+		&r.RegisteredAddress, &r.PostalCode); err != nil {
 		if db.IsNotFound(err) {
 			return Record{}, ErrNotFound
 		}
@@ -149,7 +156,7 @@ func (s *Service) Get(ctx context.Context, q db.Querier, tenantID string) (Tenan
 		return Tenant{}, err
 	}
 	t := Tenant{
-		ID: r.ID, Name: r.Name, Status: r.Status, KYCStatus: r.KYCStatus,
+		ID: r.ID, Name: r.Name, Status: r.Status, KYCStatus: r.KYCStatus, KYCLevel: r.KYCLevel,
 		PriceListID: r.PriceListID, RefundUndelivered: r.RefundUndelivered,
 	}
 	if r.DailyMessageLimit != nil {
@@ -165,6 +172,9 @@ func (s *Service) Get(ctx context.Context, q db.Querier, tenantID string) (Tenan
 		}
 		if t.DailyMessageLimit == 0 {
 			t.DailyMessageLimit = st.DefaultDailyMessageLimit
+			if r.KYCLevel < 2 && t.DailyMessageLimit > Level1DailyLimit {
+				t.DailyMessageLimit = Level1DailyLimit
+			}
 		}
 		if t.MaxTPS == 0 {
 			t.MaxTPS = st.DefaultMaxTPS
@@ -238,30 +248,45 @@ type CreateInput struct {
 	CreatedBy         string
 }
 
-// Create inserts a tenant in pending_kyc / not_submitted.
+// Create inserts a tenant in pending_kyc / not_submitted in its own
+// transaction (see CreateTx).
 func (s *Service) Create(ctx context.Context, in CreateInput) (Record, error) {
-	now := s.now()
-	id := ids.New()
 	var out Record
 	err := db.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO tenants (id, name, type, national_id, contact_name, contact_mobile, contact_email,
-				price_list_id, daily_message_limit, max_tps, refund_undelivered, note, created_by, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)`,
-			id, strings.TrimSpace(in.Name), string(in.Type), nullStr(in.NationalID), nullStr(in.ContactName), in.ContactMobile,
-			nullStr(in.ContactEmail), nullUUID(in.PriceListID), in.DailyMessageLimit, in.MaxTPS, in.RefundUndelivered,
-			nullStr(in.Note), nullUUID(in.CreatedBy), now)
-		if db.IsUniqueViolation(err, "tenants_national_id_key") {
-			return ErrExists
-		}
-		if err != nil {
-			return err
-		}
-		if out, err = s.GetRecord(ctx, tx, id.String()); err != nil {
-			return err
-		}
-		return audit.Record(ctx, tx, now, audit.Entry{Action: "tenant.create", EntityType: "tenant", EntityID: out.ID, After: out})
+		var err error
+		out, err = s.CreateTx(ctx, tx, in)
+		return err
 	})
 	return out, err
+}
+
+// CreateTx inserts a tenant in pending_kyc / not_submitted with tx and
+// audits tenant.create (actor from ctx), so a caller can create the tenant
+// atomically with its own rows (portal signup: user, account, membership,
+// session). ErrExists for a duplicate national id.
+func (s *Service) CreateTx(ctx context.Context, tx pgx.Tx, in CreateInput) (Record, error) {
+	now := s.now()
+	id := ids.New()
+	_, err := tx.Exec(ctx, `INSERT INTO tenants (id, name, type, national_id, contact_name, contact_mobile, contact_email,
+			price_list_id, daily_message_limit, max_tps, refund_undelivered, note, created_by, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)`,
+		id, strings.TrimSpace(in.Name), string(in.Type), nullStr(in.NationalID), nullStr(in.ContactName), in.ContactMobile,
+		nullStr(in.ContactEmail), nullUUID(in.PriceListID), in.DailyMessageLimit, in.MaxTPS, in.RefundUndelivered,
+		nullStr(in.Note), nullUUID(in.CreatedBy), now)
+	if db.IsUniqueViolation(err, "tenants_national_id_key") {
+		return Record{}, ErrExists
+	}
+	if err != nil {
+		return Record{}, err
+	}
+	out, err := s.GetRecord(ctx, tx, id.String())
+	if err != nil {
+		return Record{}, err
+	}
+	if err := audit.Record(ctx, tx, now, audit.Entry{Action: "tenant.create", EntityType: "tenant", EntityID: out.ID, After: out}); err != nil {
+		return Record{}, err
+	}
+	return out, nil
 }
 
 // Optional is a three-state PATCH value: Set false = unchanged; Set with
@@ -567,8 +592,12 @@ func (s *Service) ReviewKYC(ctx context.Context, tenantID string, approve bool, 
 		if err := CheckStatusChange(status, kyc); err != nil {
 			return err
 		}
+		// An admin approval here (documents reviewed) is the full level 2; a
+		// revocation drops the level.
 		if _, err := tx.Exec(ctx, `UPDATE tenants SET kyc_status = $2, status = $3, kyc_note = $4, kyc_reviewed_at = $5,
-				kyc_reviewed_by = $6, updated_at = $5 WHERE id = $1`,
+				kyc_reviewed_by = $6, updated_at = $5,
+				kyc_level = CASE WHEN $2 = 'verified' THEN GREATEST(kyc_level, 2) WHEN $2 = 'rejected' THEN 0 ELSE kyc_level END
+			WHERE id = $1`,
 			t.ID, string(kyc), string(status), nullStr(note), now, nullUUID(reviewerID)); err != nil {
 			return err
 		}

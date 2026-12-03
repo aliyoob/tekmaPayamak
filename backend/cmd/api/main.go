@@ -1,4 +1,5 @@
-// Command api serves the Admin API and the Public API.
+// Command api serves the Admin API, the Public API and (when PORTAL_ADDR is
+// set) the customer portal API.
 //
 // Usage:
 //
@@ -12,6 +13,12 @@
 //	api reset-admin-password -email E [-reset-totp]
 //	               break-glass: new temporary password (printed once),
 //	               unlocks the account and revokes its sessions
+//	api seed-portal [-pishgamsim URL] [-out .env.demo.local]
+//	               dev/test only: idempotent customer portal demo data
+//	               (provider account, shared lines, price list, the
+//	               NOTIFY_SYSTEM_TENANT_ID account, a demo company at KYC
+//	               level 2 and a fresh user); credentials go to the
+//	               gitignored -out file and stdout
 package main
 
 import (
@@ -33,6 +40,7 @@ import (
 	"tekmapayamak/internal/platform/migrate"
 	"tekmapayamak/internal/platform/secretbox"
 	"tekmapayamak/internal/platform/serve"
+	"tekmapayamak/internal/portalapi"
 	"tekmapayamak/internal/publicapi"
 )
 
@@ -96,6 +104,8 @@ func run(ctx context.Context, cmd string, cfg config.Config, log *slog.Logger) e
 		return serveAPIs(ctx, cfg, log)
 	case "create-admin", "reset-admin-password":
 		return adminCommand(ctx, cmd, os.Args[2:], cfg, log)
+	case "seed-portal":
+		return seedPortalCommand(ctx, os.Args[2:], cfg, log, os.Stdout)
 	default:
 		return fmt.Errorf("unknown command %q", cmd)
 	}
@@ -120,5 +130,12 @@ func serveAPIs(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	g.Go(func() error {
 		return serve.HTTP(gctx, log, "public", cfg.PublicAddr, publicapi.NewRouter(a), cfg.ShutdownTimeout)
 	})
+	if cfg.PortalAddr != "" {
+		g.Go(func() error {
+			return serve.HTTP(gctx, log, "portal", cfg.PortalAddr, portalapi.NewRouter(a), cfg.ShutdownTimeout)
+		})
+	} else {
+		log.Info("PORTAL_ADDR is not set: the customer portal API is not served")
+	}
 	return g.Wait()
 }

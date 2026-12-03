@@ -109,6 +109,15 @@ export const problemMessages: Record<string, string> = {
 
   // smpp (smpp.yaml)
   not_smpp: 'این حساب از نوع SMPP نیست.',
+
+  // support (support.yaml)
+  unsupported_file: 'فقط فایل JPEG، PNG یا PDF تا ۱۰ مگابایت پذیرفته می‌شود.',
+  request_closed: 'این درخواست بسته شده (تأیید، رد یا لغو) و دیگر قابل تغییر نیست. صفحه را بازخوانی کنید.',
+
+  // kyc (kyc.yaml)
+  kyc_incomplete: 'پرونده هنوز کامل نیست و این تصمیم ممکن نیست.',
+  kyc_in_progress: 'استعلام‌های خودکار این پرونده در جریان است؛ پس از پایان آن‌ها تصمیم بگیرید.',
+  legal_name_required: 'ثبت احوال نامی برنگردانده است؛ نام رسمی صاحب حساب را وارد کنید.',
 };
 
 const fieldErrorMessages: Record<string, string> = {

@@ -133,6 +133,22 @@ export function formatRelative(value: string | Date | null | undefined, now: Dat
   return relativeFmt.format(Math.round(seconds / (86400 * 365)), 'year');
 }
 
+/**
+ * A length of time in at most two units: «۴۵ دقیقه»، «۳ ساعت و ۲۰ دقیقه»،
+ * «۲ روز و ۳ ساعت» (negative values count as zero).
+ */
+export function formatDuration(ms: number): string {
+  const minutes = Math.floor(Math.max(ms, 0) / 60_000);
+  if (minutes < 1) return 'کمتر از یک دقیقه';
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const mins = minutes % 60;
+  const part = (n: number, unit: string) => `${formatNumber(n)} ${unit}`;
+  if (days > 0) return hours > 0 ? `${part(days, 'روز')} و ${part(hours, 'ساعت')}` : part(days, 'روز');
+  if (hours > 0) return mins > 0 ? `${part(hours, 'ساعت')} و ${part(mins, 'دقیقه')}` : part(hours, 'ساعت');
+  return part(mins, 'دقیقه');
+}
+
 /** Minutes after Tehran midnight → «۰۸:۰۰» (1440 → «۲۴:۰۰»). */
 export function formatMinutesOfDay(minutes: number): string {
   const h = Math.floor(minutes / 60);

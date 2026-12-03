@@ -15,14 +15,20 @@ import { getInboundMock } from '@/api/messaging/inbound/inbound.msw';
 import { getMessagesMock } from '@/api/messaging/messages/messages.msw';
 import { getRoutingMock } from '@/api/messaging/routing/routing.msw';
 import { getWebhooksMock } from '@/api/messaging/webhooks/webhooks.msw';
+import { getKycMock as getKycReviewMock } from '@/api/kyc/kyc/kyc.msw';
+import { getPaymentsMock } from '@/api/kyc/payments/payments.msw';
 import { getSmppMock } from '@/api/smpp/smpp/smpp.msw';
+import { getLineRequestsMock } from '@/api/support/line-requests/line-requests.msw';
+import { getTicketsMock } from '@/api/support/tickets/tickets.msw';
 import { adminHandlers } from './admins';
 import { authHandlers } from './auth';
+import { kycHandlers } from './kyc';
 import { lineHandlers } from './lines';
 import { messagingHandlers } from './messaging';
 import { miscHandlers } from './misc';
 import { providerHandlers } from './providers';
 import { smppHandlers } from './smpp';
+import { supportHandlers } from './support';
 import { tenantHandlers } from './tenants';
 import { walletHandlers } from './wallet';
 
@@ -41,6 +47,8 @@ export const statefulHandlers = [
   ...miscHandlers,
   ...messagingHandlers,
   ...smppHandlers,
+  ...supportHandlers,
+  ...kycHandlers,
 ];
 
 export const generatedHandlers = [
@@ -62,6 +70,10 @@ export const generatedHandlers = [
   ...getRoutingMock(),
   ...getWebhooksMock(),
   ...getSmppMock(),
+  ...getTicketsMock(),
+  ...getLineRequestsMock(),
+  ...getKycReviewMock(),
+  ...getPaymentsMock(),
 ];
 
 export const handlers = [...statefulHandlers, ...generatedHandlers];

@@ -31,6 +31,9 @@ type Server struct {
 	trustedProxies []netip.Prefix
 	spec           *specRouter
 	mounts         []app.AdminMount
+	// uploads are the mounted routes that accept multipart uploads
+	// (app.AddAdminUploadRoute).
+	uploads []app.AdminUploadRoute
 
 	iam *iam.Service
 
@@ -57,6 +60,7 @@ func NewServer(a *app.App) (*Server, error) {
 		trustedProxies: a.Cfg.AdminTrustedProxies,
 		spec:           spec,
 		mounts:         a.AdminMounts(),
+		uploads:        a.AdminUploadRoutes(),
 		iam:            iam.NewService(a.DB, a.Box, clk, a.Log, iam.Config{}),
 	}
 	s.core = newCoreServices(a, clk)

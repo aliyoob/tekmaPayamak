@@ -11,6 +11,7 @@ export interface LedgerEntry {
   account: LedgerEntryAccount;
   /** Rial; positive credit, negative debit. */
   amount: number;
+  /** topup_online = an online payment of the customer portal (ref payment:<id>). */
   kind: LedgerEntryKind;
   /**
    * Idempotency ref, e.g. topup:<id>, message_request:<id>.

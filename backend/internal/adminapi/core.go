@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/oapi-codegen/nullable"
 
 	"tekmapayamak/internal/app"
@@ -56,6 +57,18 @@ func newCoreServices(a *app.App, clk clock.Clock) *coreServices {
 	c.pricing = billing.NewPricing(a.DB, clk, c.tenants)
 	c.priceListExists = c.pricing.PriceListExists
 	c.templates = templates.NewService(a.DB, clk)
+	// Customer portal notifications for admin decisions (no-op until the
+	// identity services are wired).
+	n := a.NotifierOrNop()
+	c.wallet.OnTopupDecided = func(ctx context.Context, tx pgx.Tx, t billing.Topup) error {
+		return n.Notify(ctx, tx, topupDecisionEvent(t))
+	}
+	c.templates.OnDecided = func(ctx context.Context, tx pgx.Tx, r templates.Record) error {
+		if r.TenantID == "" {
+			return nil
+		}
+		return n.Notify(ctx, tx, templateDecisionEvent(r))
+	}
 	return c
 }
 

@@ -1,0 +1,16 @@
+package: portalgen
+output: portalgen.gen.go
+generate:
+  models: true
+  chi-server: true
+  strict-server: true
+  # GetSwagger(): the parsed spec, used by portalapi for request validation,
+  # x-permission enforcement and the tenant-isolation test.
+  embedded-spec: true
+output-options:
+  # Three-state PATCH fields: nullable.Nullable[T] distinguishes absent / null / value.
+  nullable-type: true
+compatibility:
+  # Enum constants are always <Type><Value>, so adding an enum value later
+  # never renames existing constants.
+  always-prefix-enum-values: true

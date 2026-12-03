@@ -27,6 +27,8 @@ import type {
 } from '@/api/core/model';
 import { DEMO_ACCOUNTS, MOCK_PASSWORD, MOCK_TEMP_PASSWORD } from './demo-accounts';
 import { seedMessaging, type MockMessaging } from './messaging-seed';
+import { seedKyc, type MockKyc } from './kyc-seed';
+import { seedSupport, type MockSupport } from './support-seed';
 
 export { DEMO_ACCOUNTS, MOCK_BAD_TOTP, MOCK_PASSWORD, MOCK_TEMP_PASSWORD } from './demo-accounts';
 
@@ -88,6 +90,10 @@ export interface MockDb {
   idempotency: Map<string, { body: string; status: number; response: unknown }>;
   /** messaging.yaml and smpp.yaml state (src/mocks/messaging-seed.ts). */
   messaging: MockMessaging;
+  /** support.yaml state (src/mocks/support-seed.ts). */
+  support: MockSupport;
+  /** kyc.yaml state: portal KYC cases and online payments (src/mocks/kyc-seed.ts). */
+  kyc: MockKyc;
 }
 
 const DAY = 86_400_000;
@@ -374,6 +380,8 @@ function seed(): MockDb {
       contactEmail: faker.helpers.maybe(() => faker.internet.email({ provider: 'example.ir' }).toLowerCase(), { probability: 0.7 }) ?? null,
       status,
       kycStatus,
+      // Not drawn from faker, so the rest of the seed does not shift.
+      kycLevel: kycStatus === 'verified' ? (i % 3 === 0 ? 1 : 2) : 0,
       kycNote: kycStatus === 'rejected' ? 'تصویر کارت ملی خوانا نیست.' : reviewed ? 'مدارک کامل است.' : null,
       kycReviewedAt: reviewed ? past(60) : null,
       kycReviewedBy: reviewed ? admins[3]!.id : null,
@@ -765,6 +773,8 @@ function seed(): MockDb {
   });
   providerAccounts.push(smppIrancell);
   const messaging = seedMessaging({ tenants, lines, providerAccounts, templates }, now);
+  const support = seedSupport({ tenants, lines, admins }, now);
+  const kyc = seedKyc({ tenants, admins }, now);
 
   return {
     admins,
@@ -790,6 +800,8 @@ function seed(): MockDb {
     challenges: new Map(),
     idempotency: new Map(),
     messaging,
+    support,
+    kyc,
   };
 }
 

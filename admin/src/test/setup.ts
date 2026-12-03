@@ -31,6 +31,9 @@ if (typeof window !== 'undefined') {
   Element.prototype.scrollIntoView ??= () => {};
   Element.prototype.hasPointerCapture ??= () => false;
   Element.prototype.releasePointerCapture ??= () => {};
+  // Inline file viewers point <img>/<iframe> at object URLs.
+  URL.createObjectURL ??= () => 'blob:http://localhost:3000/mock';
+  URL.revokeObjectURL ??= () => {};
   window.matchMedia ??= ((query: string) => ({
     matches: false,
     media: query,

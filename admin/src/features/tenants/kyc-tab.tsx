@@ -2,7 +2,8 @@
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
-import { CheckIcon, DownloadIcon, FileUpIcon, Trash2Icon, XIcon } from 'lucide-react';
+import { CheckIcon, DownloadIcon, FileUpIcon, IdCardIcon, Trash2Icon, XIcon } from 'lucide-react';
+import Link from 'next/link';
 import { useId, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
@@ -17,7 +18,7 @@ import { getGetTenantQueryKey, getListTenantsQueryKey } from '@/api/core/tenants
 import type { Decision, KycDocument, KycDocumentType, Tenant } from '@/api/core/model';
 import { ConfirmDialog, DecisionDialog } from '@/components/common/dialogs';
 import { Can, ErrorAlert } from '@/components/common/feedback';
-import { DateTime, DetailGrid, DetailItem, StatusBadge } from '@/components/common/values';
+import { DateTime, DetailGrid, DetailItem, KycLevelBadge, StatusBadge } from '@/components/common/values';
 import { DataTable } from '@/components/data-table/data-table';
 import { FileInput, type FileInputHandle } from '@/components/forms/file-input';
 import { FormField } from '@/components/forms/form-field';
@@ -188,6 +189,7 @@ export function KycTab({ tenant }: { tenant: Tenant }) {
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             وضعیت احراز هویت <StatusBadge tone={kycStatusTone[tenant.kycStatus]}>{kycStatusLabel[tenant.kycStatus]}</StatusBadge>
+            <KycLevelBadge level={tenant.kycLevel} />
           </CardTitle>
           <CardDescription>تأیید KYC مشتری «در انتظار احراز هویت» را فعال می‌کند؛ لغو تأیید یک مشتری فعال، او را تعلیق می‌کند.</CardDescription>
         </CardHeader>
@@ -210,6 +212,11 @@ export function KycTab({ tenant }: { tenant: Tenant }) {
               </Button>
               <Button variant="destructive" disabled={tenant.kycStatus !== 'pending' && tenant.kycStatus !== 'verified'} onClick={() => setDecision('reject')}>
                 <XIcon /> {verified ? 'لغو تأیید' : 'رد مدارک'}
+              </Button>
+              <Button variant="outline" asChild>
+                <Link href={`/kyc/${tenant.id}`}>
+                  <IdCardIcon /> پرونده احراز هویت پنل مشتری
+                </Link>
               </Button>
             </div>
           </Can>

@@ -1,0 +1,7 @@
+# One pnpm workspace for the two Next.js panels and their shared packages.
+# Install from the repository root (`pnpm install`); each app keeps its own
+# scripts (`cd portal && pnpm dev`).
+packages:
+  - admin
+  - portal
+  - packages/*

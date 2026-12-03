@@ -37,6 +37,7 @@ import type {
   TopupMethod,
   HoldStatus,
 } from '@/api/core/model';
+import { toPersianDigits } from './format';
 
 export type Tone = 'neutral' | 'success' | 'warning' | 'danger' | 'info';
 
@@ -60,15 +61,27 @@ export const tenantTypeLabel: Record<TenantType, string> = {
 
 export const kycStatusLabel: Record<KycStatus, string> = {
   not_submitted: 'ارسال‌نشده',
+  checking: 'در حال استعلام',
   pending: 'در انتظار بررسی',
   verified: 'تأییدشده',
   rejected: 'ردشده',
 };
 export const kycStatusTone: Record<KycStatus, Tone> = {
   not_submitted: 'neutral',
+  checking: 'info',
   pending: 'warning',
   verified: 'success',
   rejected: 'danger',
+};
+
+/** «سطح ۲» (0 signup, 1 basic automatic checks, 2 full). */
+export function kycLevelLabel(level: number): string {
+  return `سطح ${toPersianDigits(level)}`;
+}
+export const kycLevelHint: Record<number, string> = {
+  0: 'فقط ثبت‌نام؛ ارسال آزمایشی',
+  1: 'احراز پایه (استعلام خودکار)؛ ارسال واقعی روی خط اشتراکی',
+  2: 'احراز کامل؛ ارسال تبلیغاتی، خط اختصاصی و سقف‌های کامل',
 };
 
 export const kycDocumentTypeLabel: Record<KycDocumentType, string> = {
@@ -211,8 +224,8 @@ export const roleLabel: Record<RoleName, string> = {
 export const roleDescription: Record<RoleName, string> = {
   super_admin: 'همه مجوزها، از جمله مدیریت ادمین‌ها',
   finance: 'کیف پول، شارژ و اصلاحیه، تعرفه‌ها و گزارش‌های مالی',
-  support: 'مشتریان، کلیدهای API و مشاهده خطوط و الگوها',
-  compliance: 'احراز هویت مشتریان، بازبینی الگوها و محتوا',
+  support: 'مشتریان، کلیدهای API، تیکت‌های پشتیبانی و درخواست‌های خط، و مشاهده خطوط و الگوها',
+  compliance: 'احراز هویت مشتریان (بررسی، تصمیم و خروجی برای مراجع)، بازبینی الگوها و محتوا',
   operations: 'ارائه‌دهنده‌ها، خطوط، پیام‌ها، صوتی و ارسال هوشمند',
   read_only: 'مشاهده همه بخش‌ها بدون امکان تغییر',
 };
@@ -220,7 +233,7 @@ export const roleDescription: Record<RoleName, string> = {
 export const permissionLabel: Record<Permission, string> = {
   'tenants.read': 'مشاهده مشتریان',
   'tenants.write': 'ایجاد و ویرایش مشتریان',
-  'tenants.kyc': 'بررسی احراز هویت (KYC)',
+  'tenants.kyc': 'مشاهده پرونده و مدارک احراز هویت (KYC)',
   'apikeys.manage': 'مدیریت کلیدهای API',
   'lines.read': 'مشاهده خطوط',
   'lines.write': 'مدیریت خطوط',
@@ -246,6 +259,9 @@ export const permissionLabel: Record<Permission, string> = {
   'smart.manage': 'مدیریت ارسال هوشمند',
   'voice.manage': 'مدیریت ارسال صوتی',
   'reports.read': 'مشاهده گزارش‌ها',
+  'kyc.review': 'تصمیم درباره احراز هویت و مدارک',
+  'kyc.export': 'خروجی پرونده هویتی برای مراجع',
+  'support.manage': 'تیکت‌های مشتریان و درخواست‌های خط',
 };
 
 export const approvalStatusLabel: Record<ApprovalStatus, string> = {
@@ -268,6 +284,7 @@ export const topupMethodLabel: Record<TopupMethod, string> = {
 
 export const ledgerKindLabel: Record<LedgerEntryKind, string> = {
   topup: 'شارژ',
+  topup_online: 'شارژ آنلاین',
   adjustment: 'اصلاحیه',
   hold: 'رزرو',
   capture: 'کسر',

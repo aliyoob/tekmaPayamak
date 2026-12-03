@@ -5,10 +5,14 @@ import {
   BanIcon,
   CircleHelpIcon,
   FileTextIcon,
+  ClipboardListIcon,
+  CreditCardIcon,
   FilterIcon,
   HistoryIcon,
+  IdCardIcon,
   InboxIcon,
   LayoutDashboardIcon,
+  LifeBuoyIcon,
   ListChecksIcon,
   MapPinnedIcon,
   MessagesSquareIcon,
@@ -52,8 +56,16 @@ export const NAV: NavGroup[] = [
     label: 'مشتریان',
     items: [
       { href: '/tenants', label: 'مشتریان', icon: UsersIcon, permission: 'tenants.read' },
+      { href: '/kyc', label: 'صف احراز هویت', icon: IdCardIcon, permission: 'tenants.kyc' },
       { href: '/lines', label: 'خطوط', icon: PhoneIcon, permission: 'lines.read' },
       { href: '/templates', label: 'الگوها', icon: FileTextIcon, permission: 'templates.read' },
+    ],
+  },
+  {
+    label: 'پشتیبانی',
+    items: [
+      { href: '/tickets', label: 'تیکت‌های مشتریان', icon: LifeBuoyIcon, permission: 'support.manage' },
+      { href: '/line-requests', label: 'درخواست‌های خط', icon: ClipboardListIcon, permission: 'support.manage' },
     ],
   },
   {
@@ -78,6 +90,7 @@ export const NAV: NavGroup[] = [
     label: 'مالی',
     items: [
       { href: '/topups', label: 'شارژهای دستی', icon: WalletIcon, permission: 'wallet.read' },
+      { href: '/online-payments', label: 'پرداخت‌های آنلاین', icon: CreditCardIcon, permission: 'wallet.read' },
       { href: '/adjustments', label: 'اصلاحیه‌ها', icon: ReceiptIcon, permission: 'wallet.read' },
       { href: '/pricing', label: 'تعرفه‌ها و مالیات', icon: BadgePercentIcon, permission: 'pricelists.read' },
       { href: '/reports', label: 'گزارش‌ها', icon: BarChart3Icon, permission: 'reports.read', soon: true },

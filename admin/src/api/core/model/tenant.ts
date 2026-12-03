@@ -24,6 +24,15 @@ export interface Tenant {
   status: TenantStatus;
   kycStatus: KycStatus;
   /**
+   * KYC level (docs/customer-panel-plan.md §4.2): 0 signup, 1 basic
+   * (automatic checks), 2 full. Verified tenants have level >= 1;
+   * approving KYC here (reviewTenantKyc) grants level 2. Details and
+   * the portal's queue are in api/admin/kyc.yaml.
+   * @minimum 0
+   * @maximum 2
+   */
+  kycLevel?: number;
+  /**
    * Reviewer note of the last KYC decision (the reason when rejected).
    * @nullable
    */

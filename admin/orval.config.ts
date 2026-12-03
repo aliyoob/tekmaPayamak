@@ -2,10 +2,11 @@ import { defineConfig, type Options } from 'orval';
 
 /**
  * One output per spec file (backend/api/admin/README.md), so shared shapes
- * such as Problem or MessageStatus never collide: core.yaml, messaging.yaml
- * and smpp.yaml each generate into their own src/api/<name> directory.
+ * such as Problem or MessageStatus never collide: core.yaml, messaging.yaml,
+ * smpp.yaml, support.yaml and kyc.yaml each generate into their own
+ * src/api/<name> directory.
  */
-function spec(name: 'core' | 'messaging' | 'smpp'): Options {
+function spec(name: 'core' | 'messaging' | 'smpp' | 'support' | 'kyc'): Options {
   return {
     input: {
       target: `../backend/api/admin/${name}.yaml`,
@@ -44,4 +45,6 @@ export default defineConfig({
   core: spec('core'),
   messaging: spec('messaging'),
   smpp: spec('smpp'),
+  support: spec('support'),
+  kyc: spec('kyc'),
 });

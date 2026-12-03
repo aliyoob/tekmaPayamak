@@ -4,7 +4,9 @@ import {
   ActivityIcon,
   ArrowLeftIcon,
   CircleHelpIcon,
+  ClipboardListIcon,
   FileCheck2Icon,
+  LifeBuoyIcon,
   ReceiptIcon,
   ServerCogIcon,
   UserCheckIcon,
@@ -14,9 +16,11 @@ import {
 import Link from 'next/link';
 import { useListProviderAccounts } from '@/api/core/provider-accounts/provider-accounts';
 import { useListTemplates } from '@/api/core/templates/templates';
-import { useListTenants } from '@/api/core/tenants/tenants';
 import { useListAdjustments, useListTopups } from '@/api/core/wallet/wallet';
+import { useListKycCases } from '@/api/kyc/kyc/kyc';
 import { useListAmbiguousMessages } from '@/api/messaging/messages/messages';
+import { useListLineRequests } from '@/api/support/line-requests/line-requests';
+import { useListSupportTickets } from '@/api/support/tickets/tickets';
 import { EmptyState } from '@/components/common/feedback';
 import { PageHeader } from '@/components/common/page-header';
 import { DateTime, Money, StatusBadge } from '@/components/common/values';
@@ -66,21 +70,23 @@ function QueueCard({
 
 export function Dashboard() {
   const { me, can } = useCan();
-  const kyc = useListTenants({ kycStatus: 'pending', limit: 200 }, { query: { enabled: can('tenants.read') } });
+  const kyc = useListKycCases({ status: 'queue', limit: 200 }, { query: { enabled: can('tenants.kyc') } });
   const topups = useListTopups({ status: 'pending', limit: 200 }, { query: { enabled: can('wallet.read') } });
   const adjustments = useListAdjustments({ status: 'pending', limit: 200 }, { query: { enabled: can('wallet.read') } });
   const templates = useListTemplates({ status: 'pending', limit: 200 }, { query: { enabled: can('templates.read') } });
   const providers = useListProviderAccounts(undefined, { query: { enabled: can('providers.read') } });
   const ambiguous = useListAmbiguousMessages({ limit: 200 }, { query: { enabled: can('messages.read') } });
+  const tickets = useListSupportTickets({ status: 'open', limit: 200 }, { query: { enabled: can('support.manage') } });
+  const lineRequests = useListLineRequests({ open: true, limit: 200 }, { query: { enabled: can('support.manage') } });
 
   const queues = [
-    can('tenants.read') && {
+    can('tenants.kyc') && {
       key: 'kyc',
-      title: 'احراز هویت در انتظار بررسی',
-      href: '/tenants?kycStatus=pending',
+      title: 'پرونده‌های احراز هویت در صف',
+      href: '/kyc',
       icon: UserCheckIcon,
       q: kyc,
-      hint: 'مدارک بارگذاری‌شده‌ای که تصمیم می‌خواهند.',
+      hint: 'بررسی دستی، درخواست سطح ۲ و تأیید دوم حساب‌های حقوقی.',
     },
     can('wallet.read') && {
       key: 'topups',
@@ -106,6 +112,22 @@ export function Dashboard() {
       q: ambiguous,
       hint: 'ارسال‌هایی که معلوم نیست رسیده‌اند؛ مبلغشان تا تصمیم رزرو است.',
     },
+    can('support.manage') && {
+      key: 'tickets',
+      title: 'تیکت‌های در انتظار پاسخ',
+      href: '/tickets',
+      icon: LifeBuoyIcon,
+      q: tickets,
+      hint: 'پرسش‌های مشتریان که هنوز پاسخ نگرفته‌اند.',
+    },
+    can('support.manage') && {
+      key: 'line-requests',
+      title: 'درخواست‌های خط باز',
+      href: '/line-requests',
+      icon: ClipboardListIcon,
+      q: lineRequests,
+      hint: 'خط اختصاصی و تبدیل به خدماتی در دست پیگیری.',
+    },
     can('templates.read') && {
       key: 'tpl',
       title: 'الگوهای در انتظار بازبینی',
@@ -114,7 +136,14 @@ export function Dashboard() {
       q: templates,
       hint: 'الگوهای OTP و متنی مشتریان.',
     },
-  ].filter(Boolean) as { key: string; title: string; href: string; icon: LucideIcon; q: typeof kyc | typeof topups | typeof ambiguous; hint: string }[];
+  ].filter(Boolean) as {
+    key: string;
+    title: string;
+    href: string;
+    icon: LucideIcon;
+    q: { isPending: boolean; data?: { items: unknown[]; nextCursor?: string | null } };
+    hint: string;
+  }[];
 
   return (
     <>

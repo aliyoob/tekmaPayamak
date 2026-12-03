@@ -76,6 +76,8 @@ func tenantView(r tenant.Record) coreapi.Tenant {
 		KycNote: nullString(r.KYCNote), KycReviewedAt: nullTime(r.KYCReviewedAt), KycReviewedBy: nullUUID(r.KYCReviewedBy),
 		PriceListId: nullUUID(r.PriceListID), Note: nullString(r.Note),
 	}
+	level := r.KYCLevel
+	out.KycLevel = &level
 	out.DailyMessageLimit = nullable.NewNullNullable[int64]()
 	if r.DailyMessageLimit != nil {
 		out.DailyMessageLimit.Set(*r.DailyMessageLimit)

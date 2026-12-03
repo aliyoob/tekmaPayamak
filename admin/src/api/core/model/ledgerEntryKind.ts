@@ -3,6 +3,9 @@
  * Do not edit: run `pnpm generate`.
  */
 
+/**
+ * topup_online = an online payment of the customer portal (ref payment:<id>).
+ */
 export type LedgerEntryKind = (typeof LedgerEntryKind)[keyof typeof LedgerEntryKind];
 
 export const LedgerEntryKind = {
@@ -12,4 +15,5 @@ export const LedgerEntryKind = {
   capture: 'capture',
   release: 'release',
   refund: 'refund',
+  topup_online: 'topup_online',
 } as const;

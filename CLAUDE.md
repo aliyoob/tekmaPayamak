@@ -2,8 +2,8 @@
 
 Iranian SMS platform (پنل پیامکی): Go backend + Next.js admin panel.
 Read first: `docs/execution-plan.md` (what we build), `docs/adr/0001-foundation.md`
-(how and why); the customer panel (next phase, with KYC) is planned in
-`docs/customer-panel-plan.md`. The user writes in Persian: user-facing text (admin UI, docs for the
+(how and why); the customer panel (`portal/`, `/portal/v1`, with KYC) is planned in
+`docs/customer-panel-plan.md` and its state is in `docs/handoff/portal.md`. The user writes in Persian: user-facing text (admin UI, docs for the
 user, PR descriptions' summary) is Persian; code, identifiers and comments are English.
 
 ## Hard rules
@@ -39,7 +39,8 @@ starts with the integrator assigning paths again.
 | smpp | `internal/providers/smpp/**`, `cmd/smpp-gateway/**`, `cmd/smscsim/**`, `internal/app/wire_smpp.go`, `api/admin/smpp.yaml` (bind status, rebind), migrations `*_smpp_*` |
 | messaging | `internal/{messaging,routing,dlr,inbound,webhooks,publicapi}/**`, `cmd/worker/**`, `internal/app/wire_messaging.go`, `api/public/**`, `api/admin/messaging.yaml`, migrations `*_{messaging,routing,dlr,inbound,webhooks}_*` |
 | admin | `admin/**` |
-| unassigned (sprint 5+) | `internal/{voice,smart,notify,reports}/**` — no owner yet; the integrator assigns one before work starts (voice file approval and SmartSMS status sync workers belong to voice/smart, see `docs/handoff/pishgamrayan.md`) |
+| portal | `portal/**`, `packages/**`, `pnpm-workspace.yaml`, `internal/{customers,notify,kyc,payments,contacts,support,portalapi}/**`, `internal/app/wire_{customers,kyc,contacts}.go`, `api/portal/**`, `api/admin/{kyc,support}.yaml`, migrations `*_{customers,notify,kyc,payments,contacts,support}_*` |
+| unassigned (sprint 5+) | `internal/{voice,smart,reports}/**` — no owner yet; the integrator assigns one before work starts (voice file approval and SmartSMS status sync workers belong to voice/smart, see `docs/handoff/pishgamrayan.md`) |
 
 Everyone may add Go dependencies (`go.mod`/`go.sum` conflicts are resolved at merge with
 `go mod tidy`) and write their own `docs/handoff/<session>.md`.
@@ -87,8 +88,9 @@ shapes are fixed by the `settings.Key*` constants.
   Optional contract extensions are type-asserted: `lines.TenantLister` /
   `templates.TenantLister` (`ListForTenant`, used by `GET /v1/lines` and `/v1/templates`).
 - **Import rule** (enforced by `internal/app/imports_test.go`): modules under `internal/`
-  never import `internal/app`, `internal/adminapi` or `internal/publicapi`. Only those edge
-  packages and `cmd/*` import `app`, and `app` never imports them. Admin authorization
+  never import `internal/app`, `internal/adminapi`, `internal/publicapi` or
+  `internal/portalapi`. Only those edge packages and `cmd/*` import `app`, and `app` never
+  imports them. Admin authorization
   lives in `internal/iam/contract.go` (`iam.Permission` constants, `iam.RolePermissions`,
   `iam.RequirePermission(p)`, `iam.AdminFrom`/`WithAdmin`); the Public API principal in
   `internal/tenant/contract.go` (`tenant.APIKeyFrom`/`WithAPIKey`).
@@ -252,6 +254,24 @@ shapes are fixed by the `settings.Key*` constants.
   `TEST_DATABASE_URL=postgres://localhost:5432/postgres?sslmode=disable make test-integration`
   passes.
 
+## Customer portal (`portal/`, `/portal/v1`)
+
+- Spec `backend/api/portal/openapi.yaml` → `internal/portalapi/portalgen` (oapi-codegen) and
+  `portal/src/api` (orval + MSW). Served by `cmd/api` on `PORTAL_ADDR`; session cookie
+  `tekma_portal_session` + `X-CSRF-Token`, separate from admin auth (`internal/customers`).
+- Authorization comes from the spec: `security: []` public, no `x-permission` = any session,
+  `x-permission: session` = a session with an active account, otherwise a
+  `customers.Permission` the member's role must hold. Every handler scopes by
+  `customers.PrincipalFrom(ctx).TenantID`; `internal/portalapi/isolation_test.go` checks
+  every operation against a second account.
+- Customer actions are audited with actor type `customer` and the account's `tenant_id`.
+- Identity inquiries (`KYC_PROVIDER`) and payment gateways (`PAYMENT_GATEWAY`) are adapters
+  like SMS providers; dev/test use only `kyc/fake` and `payments/fake` (refused in
+  staging/prod). Never call a real inquiry provider or gateway from dev or tests.
+- Frontend: pnpm workspace (`pnpm-workspace.yaml`: `admin`, `portal`, `packages/*`); shared
+  design system `packages/ui`. Definition of done for `portal/`: the same
+  `pnpm lint && pnpm typecheck && pnpm test && pnpm build`.
+
 ## Admin panel (`admin/`)
 
 Next.js (App Router) + TypeScript + Tailwind + shadcn/ui in RTL (`dir="rtl"`, `lang="fa"`),
@@ -276,14 +296,16 @@ work). Definition of done: `pnpm lint && pnpm typecheck && pnpm test && pnpm bui
 - Per-session isolation. Every port is `<prefix><offset>`; the variable names are reserved
   even for binaries that do not exist yet:
 
-| Session | Database | Prefix | `PUBLIC_ADDR` +80 | `ADMIN_ADDR` +81 | `WORKER_METRICS_ADDR` +82 | `GATEWAY_METRICS_ADDR` +83 | `PISHGAMSIM_ADDR` +84 | `SMSCSIM_ADDR` +85 | `SMSCSIM_CONTROL_ADDR` +86 |
-|---|---|---|---|---|---|---|---|---|---|
-| core | `tekma_core_dev` | 80 | 8080 | 8081 | 8082 | 8083 | 8084 | 8085 | 8086 |
-| messaging | `tekma_msg_dev` | 81 | 8180 | 8181 | 8182 | 8183 | 8184 | 8185 | 8186 |
-| pishgamrayan | `tekma_pishgam_dev` | 82 | 8280 | 8281 | 8282 | 8283 | 8284 | 8285 | 8286 |
-| smpp | `tekma_smpp_dev` | 83 | 8380 | 8381 | 8382 | 8383 | 8384 | 8385 | 8386 |
-| integrator | `tekma_int_dev` | 84 | 8480 | 8481 | 8482 | 8483 | 8484 | 8485 | 8486 |
-| admin | — | — | `next dev` on 3000; `/admin/v1` → MSW mocks, or core's 8081 when it runs | | | | | | |
+| Session | Database | Prefix | `PUBLIC_ADDR` +80 | `ADMIN_ADDR` +81 | `WORKER_METRICS_ADDR` +82 | `GATEWAY_METRICS_ADDR` +83 | `PISHGAMSIM_ADDR` +84 | `SMSCSIM_ADDR` +85 | `SMSCSIM_CONTROL_ADDR` +86 | `PORTAL_ADDR` +87 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| core | `tekma_core_dev` | 80 | 8080 | 8081 | 8082 | 8083 | 8084 | 8085 | 8086 | 8087 |
+| messaging | `tekma_msg_dev` | 81 | 8180 | 8181 | 8182 | 8183 | 8184 | 8185 | 8186 | 8187 |
+| pishgamrayan | `tekma_pishgam_dev` | 82 | 8280 | 8281 | 8282 | 8283 | 8284 | 8285 | 8286 | 8287 |
+| smpp | `tekma_smpp_dev` | 83 | 8380 | 8381 | 8382 | 8383 | 8384 | 8385 | 8386 | 8387 |
+| integrator | `tekma_int_dev` | 84 | 8480 | 8481 | 8482 | 8483 | 8484 | 8485 | 8486 | 8487 |
+| portal | `tekma_portal_dev` | 85 | 8580 | 8581 | 8582 | 8583 | 8584 | 8585 | 8586 | 8587 |
+| admin | — | — | `next dev` on 3000; `/admin/v1` → MSW mocks, or core's 8081 when it runs | | | | | | | |
+| portal web | — | — | `next dev` on 3001; `/portal/v1` → MSW mocks, or `PORTAL_ADDR` (8587 for the portal session) | | | | | | | |
 
 - `GATEWAY_METRICS_ADDR` is validated by `platform/config` (`Cfg.GatewayMetricsAddr`,
   optional); `WORKER_METRICS_ADDR` is reserved but not served yet.

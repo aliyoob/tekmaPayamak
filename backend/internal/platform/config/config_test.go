@@ -57,6 +57,21 @@ func TestValidate(t *testing.T) {
 		{"gateway metrics addr", func(c *Config) { c.GatewayMetricsAddr = "127.0.0.1:8483" }, ""},
 		{"gateway metrics without port", func(c *Config) { c.GatewayMetricsAddr = "127.0.0.1" }, "GATEWAY_METRICS_ADDR"},
 		{"gateway metrics bad port", func(c *Config) { c.GatewayMetricsAddr = "127.0.0.1:99999" }, "GATEWAY_METRICS_ADDR"},
+		{"portal addr", func(c *Config) { c.PortalAddr = "127.0.0.1:8587" }, ""},
+		{"portal addr garbage", func(c *Config) { c.PortalAddr = "nope" }, "PORTAL_ADDR"},
+		{"portal url with path", func(c *Config) { c.PortalPublicURL = "http://localhost:3001/app" }, "PORTAL_PUBLIC_URL"},
+		{"portal url http in prod", func(c *Config) { c.Env = EnvProd; c.PortalPublicURL = "http://panel.example" }, "PORTAL_PUBLIC_URL"},
+		{"portal url required in prod", func(c *Config) { c.Env = EnvProd; c.PortalAddr = "10.0.0.5:8587" }, "PORTAL_PUBLIC_URL is required"},
+		{"portal in prod", func(c *Config) {
+			c.Env = EnvProd
+			c.PortalAddr = "10.0.0.5:8587"
+			c.PortalPublicURL = "https://panel.example"
+			c.NotifySystemTenantID = "01a238c1-a2f2-722a-8ba4-7d9f4a70029e"
+		}, ""},
+		{"fakes in dev", func(c *Config) { c.PaymentGateway, c.KYCProvider = "fake", "fake" }, ""},
+		{"fake gateway refused in prod", func(c *Config) { c.Env = EnvProd; c.PaymentGateway = "fake" }, "PAYMENT_GATEWAY"},
+		{"fake kyc refused in staging", func(c *Config) { c.Env = EnvStaging; c.KYCProvider = "fake" }, "KYC_PROVIDER"},
+		{"unknown gateway", func(c *Config) { c.PaymentGateway = "zarinpal" }, "PAYMENT_GATEWAY"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -94,6 +109,12 @@ func TestLoad(t *testing.T) {
 		"WORKER_SOFT_STOP_TIMEOUT":    "",
 		"PROVIDER_BASE_URL_ALLOWLIST": "",
 		"ADMIN_TRUSTED_PROXIES":       "",
+		"PORTAL_ADDR":                 "",
+		"PORTAL_TRUSTED_PROXIES":      "",
+		"PORTAL_PUBLIC_URL":           "",
+		"PAYMENT_GATEWAY":             "",
+		"KYC_PROVIDER":                "",
+		"NOTIFY_SYSTEM_TENANT_ID":     "",
 		"PUBLIC_TRUSTED_PROXIES":      "",
 	}
 	tests := []struct {

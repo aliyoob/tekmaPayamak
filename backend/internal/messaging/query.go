@@ -193,6 +193,8 @@ func (s *Service) statusCounts(ctx context.Context, reqIDs []string) (map[string
 type RequestFilter struct {
 	TenantID string
 	From, To *time.Time
+	// Live, when set, selects live (true) or sandbox (false) requests only.
+	Live *bool
 }
 
 // RequestSummary is a request with its per-status message counts.
@@ -216,7 +218,8 @@ func (s *Service) ListRequests(ctx context.Context, f RequestFilter, p Page) ([]
 		WHERE ($1 = '' OR tenant_id = nullif($1, '')::uuid) AND ($2::timestamptz IS NULL OR created_at >= $2)
 		  AND ($3::timestamptz IS NULL OR created_at < $3)
 		  AND ($4::timestamptz IS NULL OR (created_at, id) < ($4, nullif($5, '')::uuid))
-		ORDER BY created_at DESC, id DESC LIMIT $6`, f.TenantID, f.From, f.To, at, nullUUIDText(key), p.limit()+1)
+		  AND ($7::boolean IS NULL OR live = $7)
+		ORDER BY created_at DESC, id DESC LIMIT $6`, f.TenantID, f.From, f.To, at, nullUUIDText(key), p.limit()+1, f.Live)
 	if err != nil {
 		return nil, "", fmt.Errorf("messaging: list requests: %w", err)
 	}

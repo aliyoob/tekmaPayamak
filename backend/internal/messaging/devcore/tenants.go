@@ -82,6 +82,7 @@ func (Tenants) CreateTenant(ctx context.Context, q db.Querier, spec TenantSpec) 
 	if t.KYCStatus == "" {
 		t.KYCStatus = tenant.KYCVerified
 	}
+	t.KYCLevel = kycLevelOf(t.KYCStatus)
 	if t.DailyMessageLimit <= 0 {
 		t.DailyMessageLimit = def.DefaultDailyMessageLimit
 	}
@@ -158,6 +159,7 @@ func (Tenants) Get(ctx context.Context, q db.Querier, tenantID string) (tenant.T
 		return tenant.Tenant{}, fmt.Errorf("devcore: get tenant: %w", err)
 	}
 	t.Status, t.KYCStatus = tenant.Status(status), tenant.KYCStatus(kyc)
+	t.KYCLevel = kycLevelOf(t.KYCStatus)
 	return t, nil
 }
 
@@ -303,4 +305,14 @@ func ipAllowed(allowed []string, ip netip.Addr) bool {
 		}
 	}
 	return false
+}
+
+// kycLevelOf is the KYC level of a devcore tenant: like core, a tenant
+// verified by an admin is at the full level 2 (migration
+// tenant_kyc_levels), which advertising lines need; others are at 0.
+func kycLevelOf(k tenant.KYCStatus) int {
+	if k == tenant.KYCVerified {
+		return 2
+	}
+	return 0
 }

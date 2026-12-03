@@ -2307,7 +2307,10 @@ components:
         - smart.manage
         - voice.manage
         - reports.read
-      x-enum-varnames: [TenantsRead, TenantsWrite, TenantsKYC, APIKeysManage, LinesRead, LinesWrite, ProvidersRead, ProvidersManage, WalletRead, TopupCreate, TopupApprove, AdjustCreate, AdjustApprove, PriceListsRead, PriceListsWrite, TemplatesRead, TemplatesReview, AdminsRead, AdminsManage, AuditRead, SettingsRead, SettingsManage, MessagesRead, MessagesManage, ModerationReview, SmartManage, VoiceManage, ReportsRead]
+        - kyc.review
+        - kyc.export
+        - support.manage
+      x-enum-varnames: [TenantsRead, TenantsWrite, TenantsKYC, APIKeysManage, LinesRead, LinesWrite, ProvidersRead, ProvidersManage, WalletRead, TopupCreate, TopupApprove, AdjustCreate, AdjustApprove, PriceListsRead, PriceListsWrite, TemplatesRead, TemplatesReview, AdminsRead, AdminsManage, AuditRead, SettingsRead, SettingsManage, MessagesRead, MessagesManage, ModerationReview, SmartManage, VoiceManage, ReportsRead, KYCReview, KYCExport, SupportManage]
     RoleName:
       type: string
       description: |
@@ -2317,9 +2320,10 @@ components:
         - super_admin: every permission
         - finance: wallet.*, pricelists.*, tenants.read, reports.read, audit.read
         - support: tenants.read, tenants.write, apikeys.manage, lines.read,
-          templates.read, messages.read
-        - compliance: tenants.read, tenants.kyc, templates.read,
-          templates.review, moderation.review, messages.read, audit.read
+          templates.read, messages.read, support.manage
+        - compliance: tenants.read, tenants.kyc, kyc.review, kyc.export,
+          templates.read, templates.review, moderation.review, messages.read,
+          audit.read
         - operations: providers.*, lines.*, messages.*, settings.read,
           reports.read, voice.manage, smart.manage
         - read_only: every *.read permission
@@ -2327,8 +2331,8 @@ components:
       x-role-permissions:
         super_admin: ['*']
         finance: [wallet.read, wallet.topup.create, wallet.topup.approve, wallet.adjust.create, wallet.adjust.approve, pricelists.read, pricelists.write, tenants.read, reports.read, audit.read]
-        support: [tenants.read, tenants.write, apikeys.manage, lines.read, templates.read, messages.read]
-        compliance: [tenants.read, tenants.kyc, templates.read, templates.review, moderation.review, messages.read, audit.read]
+        support: [tenants.read, tenants.write, apikeys.manage, lines.read, templates.read, messages.read, support.manage]
+        compliance: [tenants.read, tenants.kyc, templates.read, templates.review, moderation.review, messages.read, audit.read, kyc.review, kyc.export]
         operations: [providers.read, providers.manage, lines.read, lines.write, messages.read, messages.manage, settings.read, reports.read, voice.manage, smart.manage]
         read_only: [tenants.read, lines.read, providers.read, wallet.read, pricelists.read, templates.read, admins.read, audit.read, settings.read, messages.read, reports.read]
     Role:
@@ -2415,10 +2419,12 @@ components:
     KycStatus:
       type: string
       description: |
-        not_submitted = no documents; pending = documents uploaded, awaiting
-        review; verified = approved (required for status active); rejected =
-        rejected or revoked (uploading a document resubmits → pending).
-      enum: [not_submitted, pending, verified, rejected]
+        not_submitted = no documents; checking = the customer portal's
+        automatic inquiries are running (api/admin/kyc.yaml); pending =
+        awaiting review (documents uploaded, or a portal case that needs a
+        person); verified = approved (required for status active); rejected
+        = rejected or revoked (uploading a document resubmits → pending).
+      enum: [not_submitted, checking, pending, verified, rejected]
     Tenant:
       type: object
       required: [id, name, type, status, kycStatus, contactMobile, refundUndelivered, createdAt, updatedAt]
@@ -2432,6 +2438,15 @@ components:
         contactEmail: { type: string, nullable: true }
         status: { $ref: '#/components/schemas/TenantStatus' }
         kycStatus: { $ref: '#/components/schemas/KycStatus' }
+        kycLevel:
+          type: integer
+          minimum: 0
+          maximum: 2
+          description: |
+            KYC level (docs/customer-panel-plan.md §4.2): 0 signup, 1 basic
+            (automatic checks), 2 full. Verified tenants have level >= 1;
+            approving KYC here (reviewTenantKyc) grants level 2. Details and
+            the portal's queue are in api/admin/kyc.yaml.
         kycNote: { type: string, nullable: true, description: Reviewer note of the last KYC decision (the reason when rejected). }
         kycReviewedAt: { type: string, format: date-time, nullable: true }
         kycReviewedBy: { type: string, format: uuid, nullable: true, description: Admin id. }
@@ -3105,7 +3120,7 @@ components:
         transactionId: { type: string, format: uuid }
         account: { type: string, enum: [available, held] }
         amount: { type: integer, format: int64, description: 'Rial; positive credit, negative debit.' }
-        kind: { type: string, enum: [topup, adjustment, hold, capture, release, refund] }
+        kind: { type: string, enum: [topup, adjustment, hold, capture, release, refund, topup_online], description: 'topup_online = an online payment of the customer portal (ref payment:<id>).' }
         ref: { type: string, nullable: true, description: 'Idempotency ref, e.g. topup:<id>, message_request:<id>.' }
         memo: { type: string, nullable: true }
         createdAt: { type: string, format: date-time }
